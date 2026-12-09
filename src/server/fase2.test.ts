@@ -55,20 +55,21 @@ test("fase2: com PIN criado, rotas do dono sem token são 401; com token, 200", 
   assert.equal(me.body.iss, "pin");
   const tokenErrado = await req("/api/owner/resumo", undefined, { authorization: "Bearer token.invalido.aqui" });
   assert.equal(tokenErrado.res.status, 401);
-  // Rotas públicas seguem abertas mesmo com PIN.
   const pub = await req("/api/public/aulas");
   assert.equal(pub.res.status, 200);
   const status = await req("/api/owner/status");
   assert.equal(status.body.hasPin, true);
 });
 
-test("fase2: configurações do estúdio — ler, salvar, validar horários", async () => {
+test("fase2: configurações do personal — ler, salvar, regra de falta", async () => {
   const { req } = setup();
   const get = await req("/api/settings");
   assert.equal(get.res.status, 200);
   assert.equal(get.body.antecedencia_minima_min, 60);
   assert.equal(get.body.horarios["0"].aberto, false);
   assert.equal(get.body.horarios["1"].inicio, "07:00");
+  assert.equal(get.body.falta_sem_aviso_consome, true);
+  assert.equal(get.body.falta_avisada_consome, false);
   const bad = await req("/api/settings", {
     method: "PUT",
     body: JSON.stringify({ horarios: { "0": { aberto: true, inicio: "18:00", fim: "09:00" } } }),
@@ -76,11 +77,15 @@ test("fase2: configurações do estúdio — ler, salvar, validar horários", as
   assert.equal(bad.res.status, 400);
   const ok = await req("/api/settings", {
     method: "PUT",
-    body: JSON.stringify({ nome: "Estúdio Yoga Flor", whatsapp: "(81) 99999-0000", retorno_dias: 21 }),
+    body: JSON.stringify({
+      nome: "Lucas Personal", whatsapp: "(81) 99999-0000", retorno_dias: 21,
+      falta_sem_aviso_consome: true, falta_avisada_consome: false,
+    }),
   });
   assert.equal(ok.res.status, 200);
-  assert.equal(ok.body.settings.nome, "Estúdio Yoga Flor");
+  assert.equal(ok.body.settings.nome, "Lucas Personal");
   assert.equal(ok.body.settings.retorno_dias, 21);
+  assert.equal(ok.body.settings.falta_avisada_consome, false);
   const loja = await req("/api/public/loja");
-  assert.equal(loja.body.nome, "Estúdio Yoga Flor");
+  assert.equal(loja.body.nome, "Lucas Personal");
 });

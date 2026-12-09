@@ -2,7 +2,7 @@
  * Mensagens por WhatsApp — disparo manual via wa.me, sem API paga.
  *
  * O facin NÃO envia sozinho: o dono toca "Enviar no WhatsApp" e o WhatsApp
- * abre no celular dele, com a mensagem pronta, pelo número do estúdio.
+ * abre no celular dele, com a mensagem pronta, pelo número do personal.
  * Funções puras, usadas pelo servidor e pelo painel.
  */
 import { digitsOnly } from "./format.ts";
@@ -43,8 +43,7 @@ export function formatDataBR(dateISO: string): string {
 
 /**
  * Mensagem de CONFIRMAÇÃO que o dono envia ao aluno (1 toque no painel):
- * "sua aula está confirmada". O envio acontece no WhatsApp do celular
- * do dono, pelo número do estúdio — o app só deixa a mensagem pronta.
+ * "seu treino está confirmado".
  */
 export function confirmacaoDonoMessage(opts: {
   shopName: string;
@@ -55,13 +54,13 @@ export function confirmacaoDonoMessage(opts: {
   startTime: string; // HH:MM
 }): string {
   return (
-    `Olá, ${primeiroNome(opts.clientName)}! Sua aula na ${opts.shopName} está confirmada:\n` +
-    `${opts.className} com ${opts.professorName}, dia ${formatDataBR(opts.date)} às ${opts.startTime}.\n` +
-    `Te esperamos! Qualquer coisa, responde aqui.`
+    `Olá, ${primeiroNome(opts.clientName)}! Seu treino com ${opts.professorName} está confirmado:\n` +
+    `${opts.className}, dia ${formatDataBR(opts.date)} às ${opts.startTime}.\n` +
+    `Qualquer coisa, responde aqui.`
   );
 }
 
-/** Mensagem de RETORNO para quem não aparece há um tempo. */
+/** Mensagem de RETORNO para quem não treina há um tempo. */
 export function retornoMessage(opts: {
   shopName: string;
   clientName: string;
@@ -71,7 +70,7 @@ export function retornoMessage(opts: {
     ? `faz ${Math.round(opts.diasSemVisita / 30)} ${Math.round(opts.diasSemVisita / 30) === 1 ? "mês" : "meses"}`
     : `faz ${opts.diasSemVisita} dias`;
   return (
-    `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName} — ${dias} que você não aparece. ` +
-    `Que tal marcar uma aula essa semana?`
+    `Oi, ${primeiroNome(opts.clientName)}! Aqui é ${opts.shopName} — ${dias} que você não treina. ` +
+    `Que tal marcar um horário essa semana?`
   );
 }

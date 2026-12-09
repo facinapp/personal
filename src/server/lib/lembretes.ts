@@ -4,7 +4,7 @@
  * NÃO há envio automático aqui: nada de Cloud API, template Meta, cron de
  * envio ou credencial. A fila é uma lista de "toques" do dono: cada linha
  * é uma mensagem pronta que ele envia com 1 toque, abrindo o wa.me no
- * WhatsApp do celular dele, pelo número do próprio estúdio, sem custo.
+ * WhatsApp do celular dele, pelo número do próprio personal, sem custo.
  *
  * Tipos:
  *   - confirmacao: o agendamento acabou de ser criado; aparece na fila
@@ -124,8 +124,8 @@ export async function gerarFilaParaAgendamento(
   const base = {
     shopName,
     clientName: apt.aluno_name,
-    className: apt.aula_names || "aula",
-    professorName: apt.professor_name || "a equipe",
+    className: apt.aula_names || "treino",
+    professorName: apt.professor_name || "seu personal",
     date: apt.scheduled_date,
     startTime: apt.start_time,
   };
