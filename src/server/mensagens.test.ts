@@ -24,12 +24,12 @@ test("mensagens: criar mensagem gera envios para todos os alunos, com {nome} ren
     body: JSON.stringify({ titulo: "Aula extra", mensagem: "Oi, {nome}! Aula extra de sábado às 09:00." }),
   });
   assert.equal(created.res.status, 201);
-  assert.equal(created.body.envios, 4);
+  assert.equal(created.body.envios, 3);
   const list = await req("/api/mensagens");
   assert.equal(list.body.mensagens.length, 1);
   assert.equal(list.body.mensagens[0].titulo, "Aula extra");
   const detail = await req(`/api/mensagens/${created.body.id}`);
-  assert.equal(detail.body.envios.length, 4);
+  assert.equal(detail.body.envios.length, 3);
   const ana = detail.body.envios.find((e: any) => e.aluno_name === "Ana Souza");
   assert.ok(ana.mensagem.startsWith("Oi, Ana!"));
   assert.ok(ana.whatsapp_link.startsWith("https://wa.me/5581999112233"));

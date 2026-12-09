@@ -1,4 +1,4 @@
-/** Cliente HTTP mínimo do facin-estudio (fetch + JSON). */
+/** Cliente HTTP mínimo do facin-personal (fetch + JSON). */
 
 const TOKEN_KEY = "facin_token";
 const TENANT_KEY = "facin_tenant";
@@ -49,7 +49,6 @@ export interface Aula {
   description: string;
   duration: number;
   price: number;
-  capacidade: number;
   color: string;
   category: string;
 }
@@ -67,19 +66,9 @@ export interface Aluno {
   name: string;
   email: string;
   phone: string;
+  objetivo?: string;
+  observacoes?: string;
   nao_receber_whatsapp?: number;
-  assinante?: number;
-  assinatura_desde?: string;
-}
-
-export interface Produto {
-  id: number;
-  name: string;
-  brand: string;
-  category: string;
-  price: number;
-  cost: number;
-  stock: number;
 }
 
 export interface Pacote {
@@ -89,6 +78,17 @@ export interface Pacote {
   preco: number;
   validade_dias: number;
   ativo: number;
+}
+
+export interface Avaliacao {
+  id: number;
+  data: string;
+  peso: number;
+  altura: number;
+  cintura: number;
+  quadril: number;
+  braco: number;
+  coxa: number;
 }
 
 export interface Agendamento {

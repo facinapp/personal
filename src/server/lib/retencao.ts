@@ -1,13 +1,11 @@
 /**
- * Retenção — sinal via Pix, assinatura e retorno.
+ * Retenção — sinal via Pix e retorno.
  *
  * Tudo manual e sem cobrança automática: o sinal é confirmado à mão pelo
- * dono, a assinatura é paga à mão (registrada em assinatura_pagamentos) e
- * o lembrete de retorno é uma mensagem pronta via wa.me (ver
- * lib/lembretes.ts).
+ * dono e o lembrete de retorno é uma mensagem pronta via wa.me.
  */
 import { get, query } from "../db.ts";
-import type { Settings, SinalTipo } from "./settings.ts";
+import type { SinalTipo } from "./settings.ts";
 
 /** Arredonda reais para centavos, sem erro de ponto flutuante. */
 export function arredondarCentavos(valor: number): number {
@@ -16,8 +14,7 @@ export function arredondarCentavos(valor: number): number {
 
 /**
  * Valor do sinal para um total: fixo (R$) ou percentual do total, limitado
- * ao total. Tipo "nenhum" ou total zerado (crédito de pacote/assinatura)
- * -> 0.
+ * ao total. Tipo "nenhum" ou total zerado (crédito de pacote) -> 0.
  */
 export function calcularSinal(tipo: SinalTipo, valorConfig: number, total: number): number {
   if (total <= 0) return 0;
@@ -29,47 +26,6 @@ export function calcularSinal(tipo: SinalTipo, valorConfig: number, total: numbe
 /** Mês AAAA-MM de uma data AAAA-MM-DD. */
 export function mesDe(dataISO: string): string {
   return (dataISO ?? "").slice(0, 7);
-}
-
-/** Quantas aulas concluídas o aluno já usou no mês (cortesia da assinatura). */
-export async function assinaturaUsoNoMes(tenant: string, alunoId: number, mes: string): Promise<number> {
-  const row = await get<{ count: number }>(
-    `SELECT COUNT(*) as count FROM agendamentos
-     WHERE tenant_id = ? AND aluno_id = ? AND status = 'concluido'
-       AND credito_origem = 'assinatura' AND substr(scheduled_date, 1, 7) = ?`,
-    [tenant, alunoId, mes],
-  );
-  return row?.count ?? 0;
-}
-
-export interface AssinaturaStatus {
-  assinante: boolean;
-  ativo: boolean;
-  inclusas: number;
-  usadas: number;
-  restantes: number;
-  /** Este agendamento entra na assinatura (valor 0) ou cobra normal? */
-  cortesiaDisponivel: boolean;
-}
-
-/** O aluno tem aula da assinatura disponível neste mês? */
-export async function assinaturaStatus(
-  tenant: string, settings: Settings,
-  aluno: { id: number; assinante: number },
-  mes: string,
-): Promise<AssinaturaStatus> {
-  const assinante = Number(aluno.assinante) === 1;
-  const ativo = settings.assinatura_ativo && settings.assinatura_aulas_mes > 0;
-  const usadas = assinante && ativo ? await assinaturaUsoNoMes(tenant, aluno.id, mes) : 0;
-  const restantes = ativo ? Math.max(0, settings.assinatura_aulas_mes - usadas) : 0;
-  return {
-    assinante,
-    ativo: !!ativo,
-    inclusas: settings.assinatura_aulas_mes,
-    usadas,
-    restantes,
-    cortesiaDisponivel: assinante && !!ativo && restantes > 0,
-  };
 }
 
 /** Última visita concluída de cada aluno — base da lista "Hora de voltar". */
@@ -116,4 +72,26 @@ export async function listarRetorno(tenant: string, retornoDias: number, hojeISO
     });
   }
   return out.sort((a, b) => b.dias_sem_visita - a.dias_sem_visita);
+}
+
+/** Alunos com pacote acabando (0–2 créditos restantes, ainda válidos). */
+export async function listarPacoteAcabando(tenant: string, hojeISO: string): Promise<Array<{
+  aluno_id: number;
+  aluno_name: string;
+  aluno_phone: string;
+  pacote_nome: string;
+  creditos_restantes: number;
+  valido_ate: string;
+}>> {
+  return query(
+    `SELECT pa.aluno_id, al.name as aluno_name, al.phone as aluno_phone,
+            p.nome as pacote_nome, pa.creditos_restantes, pa.valido_ate
+     FROM pacotes_alunos pa
+     JOIN alunos al ON al.id = pa.aluno_id
+     JOIN pacotes p ON p.id = pa.pacote_id
+     WHERE pa.tenant_id = ? AND pa.creditos_restantes <= 2 AND pa.creditos_restantes >= 0
+       AND pa.valido_ate >= ? AND COALESCE(al.nao_receber_whatsapp, 0) = 0
+     ORDER BY pa.creditos_restantes ASC, pa.valido_ate ASC`,
+    [tenant, hojeISO],
+  );
 }

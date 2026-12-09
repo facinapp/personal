@@ -1,4 +1,4 @@
-/** Agenda pública em 3 passos: aula, horário, seus dados. */
+/** Agenda pública em 3 passos: treino, horário, dados do aluno. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor, type Agendamento } from "../api";
 
@@ -37,7 +37,7 @@ function formatISODateBR(iso: string): string {
 
 interface Slot {
   hora: string;
-  vagas_restantes: number;
+  disponivel: boolean;
   professores: { id: number; name: string }[];
 }
 
@@ -54,12 +54,14 @@ export function Agendar() {
   const [hora, setHora] = useState("");
   const [nome, setNome] = useState("");
   const [telefone, setTelefone] = useState("");
+  const [email, setEmail] = useState("");
+  const [objetivo, setObjetivo] = useState("");
   const [observacoes, setObservacoes] = useState("");
   const [termo, setTermo] = useState(false);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
   const [sucesso, setSucesso] = useState<null | {
-    identifier: string; lista_espera: boolean; credito_origem: string;
+    identifier: string; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
   }>(null);
 
@@ -107,11 +109,11 @@ export function Agendar() {
       const iso = parseDateBR(data);
       if (!iso) throw new Error("Data inválida.");
       const d = await api<{
-        identifier: string; lista_espera: boolean; credito_origem: string;
+        identifier: string; credito_origem: string;
         total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
-      }>("POST", "/api/public/agendamentos", {
-        nome, telefone, aula_id: aulaId, professor_id: professorId,
-        data: iso, hora, observacoes, termo_aceito: termo,
+      }>("POST", `/api/public/agendamentos${qs}`, {
+        nome, telefone, email, aula_id: aulaId, professor_id: professorId,
+        data: iso, hora, objetivo, observacoes, termo_aceito: termo,
       });
       setSucesso(d);
     } catch (e) {
@@ -128,13 +130,9 @@ export function Agendar() {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
         <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
-        <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>
-          {sucesso.lista_espera ? "Você entrou na lista de espera" : "Aula marcada"}
-        </h1>
+        <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Treino marcado</h1>
         <p style={{ color: "#4A4640", fontSize: 17 }}>
-          {sucesso.lista_espera
-            ? "A turma estava cheia. Assim que abrir uma vaga, o estúdio te avisa."
-            : "Seu horário está reservado. O estúdio confirma por WhatsApp."}
+          Seu horário está reservado. O personal confirma por WhatsApp.
         </p>
         <div class="card" style={{ marginTop: 20 }}>
           <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>Seu código</p>
@@ -146,8 +144,7 @@ export function Agendar() {
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de aulas."}
-            {sucesso.credito_origem === "assinatura" && "Pago com a sua assinatura."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague no estúdio.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague no treino.`}
           </p>
         </div>
         {sucesso.pix_payload && (
@@ -168,11 +165,11 @@ export function Agendar() {
             </button>
           </div>
         )}
-        <a href="/agendar" class="btn-primary" style={{ textDecoration: "none", marginTop: 20 }}>
-          Agendar outra aula
+        <a href={`/agendar${qs}`} class="btn-primary" style={{ textDecoration: "none", marginTop: 20 }}>
+          Agendar outro treino
         </a>
         <p style={{ marginTop: 16, textAlign: "center" }}>
-          <a href="/" style={{ color: "#12663D" }}>Voltar para a página do estúdio</a>
+          <a href={tenantParam ? `/p/${tenantParam}` : "/"} style={{ color: "#12663D" }}>Voltar</a>
         </p>
       </div>
     );
@@ -181,9 +178,9 @@ export function Agendar() {
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>
-      <h1 style={{ fontSize: 28, margin: "0 0 4px" }}>Agende sua aula</h1>
+      <h1 style={{ fontSize: 28, margin: "0 0 4px" }}>Agende seu treino</h1>
       <p style={{ color: "#57534C", margin: "0 0 20px" }}>
-        {passo === 1 && "1 Aula"}
+        {passo === 1 && "1 Treino"}
         {passo === 2 && "2 Horário"}
         {passo === 3 && "3 Seus dados"}
       </p>
@@ -196,7 +193,7 @@ export function Agendar() {
 
       {passo === 1 && (
         <div>
-          <p style={{ color: "#4A4640" }}>Qual aula você quer fazer?</p>
+          <p style={{ color: "#4A4640" }}>Qual treino você quer?</p>
           {aulas.map((a) => (
             <button
               key={a.id}
@@ -209,7 +206,7 @@ export function Agendar() {
                   <p style={{ margin: 0, fontWeight: 600, fontSize: 17 }}>{a.name}</p>
                   <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{a.description}</p>
                   <p style={{ margin: "8px 0 0", color: "#57534C", fontSize: 14 }}>
-                    {a.duration} min · até {a.capacidade} alunos
+                    {a.duration} min · individual
                   </p>
                 </div>
                 <p class="font-mono" style={{ margin: 0, fontWeight: 700, whiteSpace: "nowrap" }}>{formatBRL(a.price)}</p>
@@ -224,33 +221,37 @@ export function Agendar() {
           <div class="card" style={{ marginBottom: 16 }}>
             <p style={{ margin: 0, fontWeight: 600 }}>{aula.name}</p>
             <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-              {aula.duration} min · {formatBRL(aula.price)} · até {aula.capacidade} alunos
+              {aula.duration} min · {formatBRL(aula.price)} · individual
             </p>
             <button
               style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "8px 0 0", cursor: "pointer" }}
               onClick={() => setPasso(1)}
             >
-              Trocar de aula
+              Trocar de treino
             </button>
           </div>
 
-          <label class="label" htmlFor="professor">Professor</label>
-          <select
-            id="professor"
-            class="field"
-            value={professorId}
-            onChange={(e) => {
-              const id = Number((e.target as HTMLSelectElement).value);
-              setProfessorId(id);
-              setHora("");
-              if (data) buscarHorarios(aulaId, id, data);
-            }}
-          >
-            <option value={0}>Qualquer professor</option>
-            {professores.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} — {p.title}</option>
-            ))}
-          </select>
+          {professores.length > 1 && (
+            <>
+              <label class="label" htmlFor="professor">Personal</label>
+              <select
+                id="professor"
+                class="field"
+                value={professorId}
+                onChange={(e) => {
+                  const id = Number((e.target as HTMLSelectElement).value);
+                  setProfessorId(id);
+                  setHora("");
+                  if (data) buscarHorarios(aulaId, id, data);
+                }}
+              >
+                <option value={0}>Qualquer personal</option>
+                {professores.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} — {p.title}</option>
+                ))}
+              </select>
+            </>
+          )}
 
           <div style={{ marginTop: 16 }}>
             <label class="label" htmlFor="data">Data</label>
@@ -284,12 +285,12 @@ export function Agendar() {
                       background: hora === s.hora ? "#E3F1EA" : "#FAF8F4",
                       fontWeight: 600, fontSize: 15,
                     }}
-                    onClick={() => setHora(s.hora)}
+                    onClick={() => {
+                      setHora(s.hora);
+                      if (professorId === 0 && s.professores[0]) setProfessorId(s.professores[0].id);
+                    }}
                   >
                     {s.hora}
-                    <span style={{ display: "block", fontSize: 11, fontWeight: 400, color: "#57534C" }}>
-                      {s.vagas_restantes} {s.vagas_restantes === 1 ? "vaga" : "vagas"}
-                    </span>
                   </button>
                 ))}
               </div>
@@ -347,11 +348,34 @@ export function Agendar() {
           </div>
 
           <div style={{ marginTop: 16 }}>
+            <label class="label" htmlFor="email">E-mail (opcional)</label>
+            <input
+              id="email"
+              class="field"
+              type="email"
+              placeholder="seu@email.com"
+              value={email}
+              onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
+            />
+          </div>
+
+          <div style={{ marginTop: 16 }}>
+            <label class="label" htmlFor="objetivo">Objetivo (opcional)</label>
+            <input
+              id="objetivo"
+              class="field"
+              placeholder="Perder peso, ganhar massa, condicionamento"
+              value={objetivo}
+              onInput={(e) => setObjetivo((e.target as HTMLInputElement).value)}
+            />
+          </div>
+
+          <div style={{ marginTop: 16 }}>
             <label class="label" htmlFor="obs">Observações (opcional)</label>
             <input
               id="obs"
               class="field"
-              placeholder="Alguma limitação, lesão ou pedido?"
+              placeholder="Lesão, restrição ou remédio"
               value={observacoes}
               onInput={(e) => setObservacoes((e.target as HTMLInputElement).value)}
             />
@@ -365,8 +389,8 @@ export function Agendar() {
               style={{ width: 20, height: 20, marginTop: 2, accentColor: "#12663D" }}
             />
             <span style={{ fontSize: 14, color: "#4A4640" }}>
-              Li e aceito o termo de responsabilidade: participo das aulas por minha conta e
-              informo ao professor qualquer limitação de saúde antes de começar.
+              Li e aceito o termo de responsabilidade: treino por minha conta e
+              informo ao personal qualquer limitação de saúde antes de começar.
             </span>
           </label>
 
@@ -377,7 +401,7 @@ export function Agendar() {
       )}
 
       <p style={{ marginTop: 24, textAlign: "center", color: "#57534C", fontSize: 14 }}>
-        <a href="/" style={{ color: "#12663D" }}>Voltar para a página do estúdio</a>
+        <a href={tenantParam ? `/p/${tenantParam}` : "/"} style={{ color: "#12663D" }}>Voltar</a>
       </p>
     </div>
   );

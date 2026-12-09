@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
 import { getSettings } from "../lib/settings.ts";
-import { listarRetorno } from "../lib/retencao.ts";
+import { listarRetorno, listarPacoteAcabando } from "../lib/retencao.ts";
 import { retornoMessage, waMeLink } from "../../shared/mensagens.ts";
 
 export const retencaoRoutes = new Hono();
@@ -23,7 +23,7 @@ retencaoRoutes.get("/api/retencao/retorno", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Estúdio Piloto";
+  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Personal Piloto";
   const rows = await listarRetorno(tenant, settings.retorno_dias, todayISO());
   const lista = rows.map((r) => {
     const mensagem = retornoMessage({
@@ -33,5 +33,6 @@ retencaoRoutes.get("/api/retencao/retorno", async (c) => {
     });
     return { ...r, mensagem, whatsapp_link: waMeLink(r.aluno_phone, mensagem) };
   });
-  return c.json({ retorno_dias: settings.retorno_dias, lista });
+  const pacotes = await listarPacoteAcabando(tenant, todayISO());
+  return c.json({ retorno_dias: settings.retorno_dias, lista, pacotes_acabando: pacotes });
 });
