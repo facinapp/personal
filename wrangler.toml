@@ -21,7 +21,7 @@ FACIN_SHOP_NAME = "Personal Piloto"
 # e o painel segue em modo piloto aberto até o PIN existir.
 # NUNCA inventar um AUD: cada aplicação tem o seu, criado no dashboard.
 CF_ACCESS_TEAM_DOMAIN = "facin.cloudflareaccess.com"
-CF_ACCESS_AUD = "PREENCHER_APOS_ACCESS"
+CF_ACCESS_AUD = "6704614ed166332f9653cd41a67eb9982b22f2899cb465e5c96ba0ec3d599444"
 
 # Serve o SPA (dist/) — /agendar cai no index.html via SPA fallback;
 # /api/* e /privacidade vão para o Worker primeiro.
