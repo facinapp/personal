@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { LoadState } from "./load-state";
+import { FeedbackErro, FeedbackOk, ScreenHeader } from "./ui";
 
 interface DiaHorario {
   aberto: boolean;
@@ -65,21 +66,24 @@ export function SettingsView() {
     }
   }
 
-  if (carregando || erro || !settings) {
+  if (carregando || (erro && !settings)) {
     return (
       <div>
-        <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Ajustes</h1>
+        <ScreenHeader title="Ajustes" subtitle="Horários, sinal, lembretes e regras de falta." />
         <LoadState carregando={carregando} erro={erro} onRetry={carregar} />
       </div>
     );
   }
 
+  if (!settings) return null;
+
   return (
     <div>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
-      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
+      <ScreenHeader title="Ajustes" subtitle="Horários, sinal, lembretes e regras de falta." />
+      <FeedbackErro>{erro}</FeedbackErro>
+      <FeedbackOk>{ok}</FeedbackOk>
 
-      <h3 style={{ fontSize: 19, margin: "8px 0 12px" }}>A conta</h3>
+      <h3 class="section-title">A conta</h3>
       <label class="label" htmlFor="cfg-nome">Nome do personal</label>
       <input id="cfg-nome" class="field" value={settings.nome} onInput={(e) => setSettings({ ...settings, nome: (e.target as HTMLInputElement).value })} />
       <div style={{ marginTop: 12 }}>
@@ -91,7 +95,7 @@ export function SettingsView() {
         <input id="cfg-end" class="field" placeholder="Rua, número, bairro ou academia parceira" value={settings.endereco} onInput={(e) => setSettings({ ...settings, endereco: (e.target as HTMLInputElement).value })} />
       </div>
 
-      <h3 style={{ fontSize: 19, margin: "24px 0 12px" }}>Expediente</h3>
+      <h3 class="section-title">Expediente</h3>
       {DIAS.map((dia, i) => {
         const h = settings.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "21:00" };
         return (
@@ -154,7 +158,7 @@ export function SettingsView() {
         </div>
       </div>
 
-      <h3 style={{ fontSize: 19, margin: "24px 0 12px" }}>Lembretes e retorno</h3>
+      <h3 class="section-title">Lembretes e retorno</h3>
       <label class="label" htmlFor="cfg-jan">Lembretes antes do treino (minutos, separados por vírgula)</label>
       <input
         id="cfg-jan" class="field" placeholder="1440, 120"
@@ -173,7 +177,7 @@ export function SettingsView() {
         />
       </div>
 
-      <h3 style={{ fontSize: 19, margin: "24px 0 12px" }}>Sinal via Pix</h3>
+      <h3 class="section-title">Sinal via Pix</h3>
       <label class="label" htmlFor="cfg-sinal-tipo">Tipo de sinal</label>
       <select
         id="cfg-sinal-tipo" class="field"
@@ -195,7 +199,7 @@ export function SettingsView() {
         </div>
       )}
 
-      <h3 style={{ fontSize: 19, margin: "24px 0 12px" }}>Regra de falta</h3>
+      <h3 class="section-title">Regra de falta</h3>
       <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", marginBottom: 12 }}>
         <input
           type="checkbox"
