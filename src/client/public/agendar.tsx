@@ -64,17 +64,27 @@ export function Agendar() {
     identifier: string; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
   }>(null);
+  const [meus, setMeus] = useState<Agendamento[] | null>(null);
+  const [carregandoLista, setCarregandoLista] = useState(true);
 
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
 
-  useEffect(() => {
-    api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`)
-      .then((d) => setAulas(d.aulas))
-      .catch((e) => setErro(e.message));
-    api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`)
-      .then((d) => setProfessores(d.professores))
-      .catch(() => {});
-  }, []);
+  async function carregarCatalogo() {
+    setErro("");
+    setCarregandoLista(true);
+    try {
+      const a = await api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`);
+      setAulas(a.aulas);
+      const p = await api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`);
+      setProfessores(p.professores);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar os treinos.");
+    } finally {
+      setCarregandoLista(false);
+    }
+  }
+
+  useEffect(() => { carregarCatalogo(); }, []);
 
   async function buscarHorarios(aula: number, professor: number, dataBR: string) {
     const iso = parseDateBR(dataBR);
@@ -126,6 +136,37 @@ export function Agendar() {
   const aula = aulas.find((a) => a.id === aulaId);
   const professor = professores.find((p) => p.id === professorId);
 
+  async function verMeus() {
+    setErro("");
+    try {
+      const d = await api<{ agendamentos: Agendamento[] }>(
+        "GET",
+        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(telefone)}${tenantParam ? `&tenant=${encodeURIComponent(tenantParam)}` : ""}`,
+      );
+      setMeus(d.agendamentos);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  async function cancelarPublico(identifier: string) {
+    setErro("");
+    setCarregando(true);
+    try {
+      await api("POST", `/api/public/agendamentos/${encodeURIComponent(identifier)}/cancelar${qs}`, {
+        telefone,
+      });
+      await verMeus();
+      if (sucesso?.identifier === identifier) {
+        setSucesso(null);
+      }
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
   if (sucesso) {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
@@ -134,6 +175,11 @@ export function Agendar() {
         <p style={{ color: "#4A4640", fontSize: 17 }}>
           Seu horário está reservado. O personal confirma por WhatsApp.
         </p>
+        {erro && (
+          <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+            {erro}
+          </p>
+        )}
         <div class="card" style={{ marginTop: 20 }}>
           <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>Seu código</p>
           <p class="font-mono" style={{ margin: "4px 0 0", fontSize: 24, fontWeight: 700 }}>{sucesso.identifier}</p>
@@ -144,8 +190,16 @@ export function Agendar() {
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de aulas."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague no treino.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no treino.`}
           </p>
+          <button
+            class="btn-secondary"
+            style={{ marginTop: 16 }}
+            disabled={carregando}
+            onClick={() => cancelarPublico(sucesso.identifier)}
+          >
+            {carregando ? "Cancelando..." : "Cancelar este treino"}
+          </button>
         </div>
         {sucesso.pix_payload && (
           <div class="card" style={{ marginTop: 12 }}>
@@ -163,6 +217,33 @@ export function Agendar() {
             >
               Copiar código Pix
             </button>
+          </div>
+        )}
+        <button class="btn-secondary" style={{ marginTop: 16 }} onClick={verMeus}>
+          Ver meus treinos
+        </button>
+        {meus && (
+          <div style={{ marginTop: 16 }}>
+            <h2 style={{ fontSize: 19, margin: "0 0 12px" }}>Seus treinos</h2>
+            {meus.length === 0 && <p style={{ color: "#57534C" }}>Nenhum treino encontrado.</p>}
+            {meus.map((b) => (
+              <div key={b.id} class="card" style={{ marginBottom: 12 }}>
+                <p style={{ margin: 0, fontWeight: 600 }}>{b.identifier} · {b.aula_name}</p>
+                <p style={{ margin: "4px 0 0", color: "#4A4640", fontSize: 14 }}>
+                  {formatISODateBR(b.scheduled_date)} às {b.start_time} · {b.status}
+                </p>
+                {(b.status === "agendado" || b.status === "confirmado") && (
+                  <button
+                    class="btn-secondary"
+                    style={{ height: 40, marginTop: 12 }}
+                    disabled={carregando}
+                    onClick={() => cancelarPublico(b.identifier)}
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         )}
         <a href={`/agendar${qs}`} class="btn-primary" style={{ textDecoration: "none", marginTop: 20 }}>
@@ -194,6 +275,16 @@ export function Agendar() {
       {passo === 1 && (
         <div>
           <p style={{ color: "#4A4640" }}>Qual treino você quer?</p>
+          {carregandoLista && <p style={{ color: "#57534C" }}>Carregando...</p>}
+          {!carregandoLista && erro && aulas.length === 0 && (
+            <div>
+              <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>
+              <button class="btn-secondary" style={{ marginTop: 12 }} onClick={carregarCatalogo}>Tentar de novo</button>
+            </div>
+          )}
+          {!carregandoLista && !erro && aulas.length === 0 && (
+            <p style={{ color: "#57534C" }}>Nenhum treino disponível neste momento.</p>
+          )}
           {aulas.map((a) => (
             <button
               key={a.id}
@@ -247,7 +338,7 @@ export function Agendar() {
               >
                 <option value={0}>Qualquer personal</option>
                 {professores.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name} — {p.title}</option>
+                  <option key={p.id} value={p.id}>{p.name} · {p.title}</option>
                 ))}
               </select>
             </>

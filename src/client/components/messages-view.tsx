@@ -1,6 +1,7 @@
-/** Mensagens do dono — avisos manuais para os alunos, com link wa.me. */
+/** Mensagens do dono: avisos manuais para os alunos, com link wa.me. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
+import { LoadState } from "./load-state";
 
 interface Mensagem {
   id: number;
@@ -29,13 +30,18 @@ export function MessagesView() {
   const [aberta, setAberta] = useState<null | { id: number; titulo: string; envios: Envio[] }>(null);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
+  const [carregandoLista, setCarregandoLista] = useState(true);
 
   async function carregar() {
+    setErro("");
+    setCarregandoLista(true);
     try {
       const d = await api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens");
       setMensagens(d.mensagens);
     } catch (e) {
-      setErro((e as Error).message);
+      setErro((e as Error).message || "Não foi possível carregar as mensagens.");
+    } finally {
+      setCarregandoLista(false);
     }
   }
 
@@ -73,6 +79,15 @@ export function MessagesView() {
     } catch (e) {
       setErro((e as Error).message);
     }
+  }
+
+  if (carregandoLista || (erro && mensagens.length === 0 && !carregando)) {
+    return (
+      <div>
+        <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Mensagens</h1>
+        <LoadState carregando={carregandoLista} erro={erro} onRetry={carregar} />
+      </div>
+    );
   }
 
   return (
