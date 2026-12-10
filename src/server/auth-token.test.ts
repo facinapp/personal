@@ -115,26 +115,29 @@ test("auth: token do tenant A não acessa dados do tenant B", async () => {
   assert.equal(b.res.status, 201);
   assert.notEqual(a.body.tenant, b.body.tenant);
 
-  // Token A com header apontando para B: a guarda usa o tenant do token.
-  const comHeaderB = await req("/api/owner/aulas", undefined, {
+  // Token A com header do B: tenant do token ≠ tenant da requisição → 401.
+  const cruzado = await req("/api/owner/aulas", undefined, {
     authorization: `Bearer ${a.body.token}`,
     "x-facin-tenant": b.body.tenant,
   });
-  assert.equal(comHeaderB.res.status, 200);
-  // Dados devolvidos são do tenant A (do token), não de B.
-  const nomesA = (comHeaderB.body.aulas as Array<{ name: string }>).map((x) => x.name).sort();
+  assert.equal(cruzado.res.status, 401);
 
+  // Cada token só lê o próprio tenant.
   const soA = await req("/api/owner/aulas", undefined, {
     authorization: `Bearer ${a.body.token}`,
+    "x-facin-tenant": a.body.tenant,
   });
-  const nomesSoA = (soA.body.aulas as Array<{ name: string }>).map((x) => x.name).sort();
-  assert.deepEqual(nomesA, nomesSoA);
+  assert.equal(soA.res.status, 200);
+  const soB = await req("/api/owner/aulas", undefined, {
+    authorization: `Bearer ${b.body.token}`,
+    "x-facin-tenant": b.body.tenant,
+  });
+  assert.equal(soB.res.status, 200);
 
-  // Token A não altera settings de B: PUT usa tenant do token.
   await req("/api/settings", {
     method: "PUT",
     body: JSON.stringify({ nome: "Nome Só Do A" }),
-  }, { authorization: `Bearer ${a.body.token}` });
+  }, { authorization: `Bearer ${a.body.token}`, "x-facin-tenant": a.body.tenant });
 
   const lojaA = await req(`/api/public/loja?tenant=${a.body.tenant}`);
   const lojaB = await req(`/api/public/loja?tenant=${b.body.tenant}`);
