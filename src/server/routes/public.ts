@@ -25,11 +25,14 @@ publicRoutes.get("/api/public/loja", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Personal Piloto";
+  const row = await get<{ nome: string; whatsapp: string }>(
+    "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?", [tenant],
+  ).catch(() => null);
+  const shopName = settings.nome || row?.nome || (c.env?.FACIN_SHOP_NAME as string) || "Personal Piloto";
   return c.json({
     tenant,
-    nome: settings.nome || shopName,
-    whatsapp: settings.whatsapp,
+    nome: shopName,
+    whatsapp: settings.whatsapp || row?.whatsapp || "",
     endereco: settings.endereco,
     horarios: settings.horarios,
     pix: {
@@ -71,6 +74,7 @@ publicRoutes.get("/api/public/pacotes", async (c) => {
 /**
  * Horários livres de um dia, para um tipo de treino e um profissional.
  * Cada slot disponível é um a um: livre se não invade outro treino.
+ * Carrega folgas e agendamentos do dia em lote (sem N+1 por slot).
  */
 publicRoutes.get("/api/public/disponibilidade", async (c) => {
   await ensureSeeded();
@@ -96,6 +100,31 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
         "SELECT id, name FROM professores WHERE tenant_id = ? ORDER BY name", [tenant],
       );
   if (professores.length === 0) return c.json({ error: "Personal não encontrado." }, 404);
+
+  const weekday = new Date(
+    Number(data.slice(0, 4)), Number(data.slice(5, 7)) - 1, Number(data.slice(8, 10)), 12,
+  ).getDay();
+  const profIds = professores.map((p) => p.id);
+  const folgas = await query<{ professor_id: number; dia_semana: number }>(
+    `SELECT professor_id, dia_semana FROM folgas_professor
+     WHERE tenant_id = ? AND dia_semana = ? AND professor_id IN (${profIds.map(() => "?").join(",")})`,
+    [tenant, weekday, ...profIds],
+  );
+  const folgaSet = new Set(folgas.map((f) => f.professor_id));
+  const ocupados = await query<{ professor_id: number; start_time: string; end_time: string }>(
+    `SELECT professor_id, start_time, end_time FROM agendamentos
+     WHERE tenant_id = ? AND scheduled_date = ?
+       AND status IN ('agendado', 'confirmado', 'concluido')
+       AND professor_id IN (${profIds.map(() => "?").join(",")})`,
+    [tenant, data, ...profIds],
+  );
+  const byProf = new Map<number, Array<{ start_time: string; end_time: string }>>();
+  for (const row of ocupados) {
+    const list = byProf.get(row.professor_id) ?? [];
+    list.push(row);
+    byProf.set(row.professor_id, list);
+  }
+
   const now = new Date();
   const antecedenciaMs = settings.antecedencia_minima_min * 60 * 1000;
   const inicioMin = Number(dia.inicio.slice(0, 2)) * 60 + Number(dia.inicio.slice(3, 5));
@@ -111,8 +140,9 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
     if (slot.getTime() - now.getTime() < antecedenciaMs) continue;
     const livres: Array<{ id: number; name: string }> = [];
     for (const prof of professores) {
-      if (await isFolga(tenant, prof.id, data)) continue;
-      const ocupado = await horarioOcupado(tenant, prof.id, data, hora, fimHora);
+      if (folgaSet.has(prof.id)) continue;
+      const conflitos = byProf.get(prof.id) ?? [];
+      const ocupado = conflitos.some((b) => b.start_time < fimHora && b.end_time > hora);
       if (!ocupado) livres.push(prof);
     }
     if (livres.length > 0) horarios.push({ hora, disponivel: true, professores: livres });

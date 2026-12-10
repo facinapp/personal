@@ -67,9 +67,24 @@ export async function ensureSeeded(): Promise<void> {
 /**
  * Seed de um tenant novo (cadastro): os mesmos treinos, pacotes e o
  * profissional de exemplo do piloto, com o tenant_id do novo tenant.
- * Idempotente: se o tenant já tem profissionais, não faz nada.
+ * Grava o nome real nas configurações para a vitrine pública.
+ * Idempotente: se o tenant já tem profissionais, só garante o nome.
  */
-export async function seedTenant(tenant: string): Promise<void> {
+export async function seedTenant(tenant: string, nomePersonal = ""): Promise<void> {
+  const nomeRow = await get<{ nome: string }>(
+    "SELECT nome FROM tenants WHERE tenant_id = ?", [tenant],
+  ).catch(() => null);
+  const nome = (nomePersonal || nomeRow?.nome || "").trim();
+  if (nome) {
+    await run(
+      `INSERT INTO configuracoes (tenant_id, nome) VALUES (?, ?)
+       ON CONFLICT(tenant_id) DO UPDATE SET nome = CASE
+         WHEN configuracoes.nome = '' OR configuracoes.nome IS NULL THEN excluded.nome
+         ELSE configuracoes.nome
+       END`,
+      [tenant, nome],
+    ).catch(() => null);
+  }
   const existing = await get<{ count: number }>(
     "SELECT COUNT(*) as count FROM professores WHERE tenant_id = ?", [tenant],
   );
@@ -86,15 +101,15 @@ export async function seedTenant(tenant: string): Promise<void> {
       [tenant, name, description, duration, price, color, category],
     );
   }
-  for (const [, nome, aulasInclusas, preco, validadeDias, ativo] of PACOTES) {
+  for (const [, nomePacote, aulasInclusas, preco, validadeDias, ativo] of PACOTES) {
     await run(
       "INSERT INTO pacotes (tenant_id, nome, aulas_inclusas, preco, validade_dias, ativo) VALUES (?, ?, ?, ?, ?, ?)",
-      [tenant, nome, aulasInclusas, preco, validadeDias, ativo],
+      [tenant, nomePacote, aulasInclusas, preco, validadeDias, ativo],
     );
   }
   await run(
-    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, '', '')",
-    [tenant],
+    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')",
+    [tenant, nome],
   );
 }
 
