@@ -5,8 +5,11 @@ import { formatBRL, hojeISO } from "../lib/format";
 import { DateInput, parseDateInput, formatDateInput } from "./date-input";
 import { LoadState } from "./load-state";
 import { EmptyState, FeedbackErro, ScreenHeader } from "./ui";
+import { CaixaPeriodo } from "./caixa-periodo";
+import { usePlano } from "./use-plano";
 
 export function CaixaView() {
+  const { plano } = usePlano();
   const [data, setData] = useState(hojeISO());
   const [caixa, setCaixa] = useState<null | {
     total: number; por_forma: Record<string, number>;
@@ -92,6 +95,9 @@ export function CaixaView() {
           )}
         </>
       )}
+
+      <h2 class="section-title">Fechamento por período</h2>
+      {plano && <CaixaPeriodo liberado={plano.recursos.caixa_periodo} />}
     </div>
   );
 }

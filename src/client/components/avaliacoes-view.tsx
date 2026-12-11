@@ -5,8 +5,49 @@ import { hojeISO } from "../lib/format";
 import { DateInput, formatDateInput, parseDateInput } from "./date-input";
 import { LoadState } from "./load-state";
 import { EmptyState, FeedbackErro, FeedbackOk, ScreenHeader } from "./ui";
+import { RecursoPro } from "./recurso-pro";
+import { usePlano } from "./use-plano";
+
+const CAMPOS = [
+  ["peso", "Peso (kg)"], ["altura", "Altura (cm)"],
+  ["cintura", "Cintura"], ["quadril", "Quadril"],
+  ["braco", "Braço"], ["coxa", "Coxa"],
+] as const;
+
+const MEDIDAS_EVOLUCAO = [
+  ["peso", "Peso", "kg"], ["cintura", "Cintura", "cm"], ["quadril", "Quadril", "cm"],
+  ["braco", "Braço", "cm"], ["coxa", "Coxa", "cm"],
+] as const;
+
+function Evolucao(props: { lista: Avaliacao[] }) {
+  const ordenada = [...props.lista].sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id);
+  const primeira = ordenada[0];
+  const ultima = ordenada[ordenada.length - 1];
+  const linhas = MEDIDAS_EVOLUCAO.filter(([k]) => Number(primeira[k]) > 0 && Number(ultima[k]) > 0);
+  return (
+    <div class="card stack-card">
+      <p class="card-title">Evolução</p>
+      <p class="card-meta">De {formatDateInput(primeira.data)} a {formatDateInput(ultima.data)}</p>
+      {linhas.length === 0 ? (
+        <p class="card-meta">Registre as mesmas medidas em duas datas para ver a diferença.</p>
+      ) : linhas.map(([k, nome, unidade]) => {
+        const diff = Math.round((Number(ultima[k]) - Number(primeira[k])) * 10) / 10;
+        return (
+          <div key={k} class="row-between">
+            <span class="card-meta">{nome}</span>
+            <span class="font-mono" style={{ fontWeight: 700 }}>
+              {diff > 0 ? "+" : ""}{diff.toLocaleString("pt-BR")} {unidade}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function AvaliacoesView() {
+  const { plano } = usePlano();
+  const completa = Boolean(plano?.recursos.avaliacao_completa);
   const [alunos, setAlunos] = useState<Aluno[]>([]);
   const [alunoId, setAlunoId] = useState<number | null>(null);
   const [lista, setLista] = useState<Avaliacao[]>([]);
@@ -67,10 +108,12 @@ export function AvaliacoesView() {
         data: iso,
         peso: Number(form.peso) || 0,
         altura: Number(form.altura) || 0,
-        cintura: Number(form.cintura) || 0,
-        quadril: Number(form.quadril) || 0,
-        braco: Number(form.braco) || 0,
-        coxa: Number(form.coxa) || 0,
+        ...(completa ? {
+          cintura: Number(form.cintura) || 0,
+          quadril: Number(form.quadril) || 0,
+          braco: Number(form.braco) || 0,
+          coxa: Number(form.coxa) || 0,
+        } : {}),
       });
       setOk("Avaliação salva.");
       setCriando(false);
@@ -122,10 +165,10 @@ export function AvaliacoesView() {
         <div class="card stack-card">
           <p class="card-meta">Peso {detalhe.peso} kg</p>
           <p class="card-meta">Altura {detalhe.altura} cm</p>
-          <p class="card-meta">Cintura {detalhe.cintura}</p>
-          <p class="card-meta">Quadril {detalhe.quadril}</p>
-          <p class="card-meta">Braço {detalhe.braco}</p>
-          <p class="card-meta">Coxa {detalhe.coxa}</p>
+          {detalhe.cintura > 0 && <p class="card-meta">Cintura {detalhe.cintura} cm</p>}
+          {detalhe.quadril > 0 && <p class="card-meta">Quadril {detalhe.quadril} cm</p>}
+          {detalhe.braco > 0 && <p class="card-meta">Braço {detalhe.braco} cm</p>}
+          {detalhe.coxa > 0 && <p class="card-meta">Coxa {detalhe.coxa} cm</p>}
         </div>
         <button type="button" class="link-btn link-btn--block" onClick={() => setDetalhe(null)}>
           Voltar à lista
@@ -142,11 +185,7 @@ export function AvaliacoesView() {
         <label class="label">Data</label>
         <DateInput value={form.data} onChange={(v) => setForm({ ...form, data: v })} />
         <div class="grid-2" style={{ marginTop: 12 }}>
-          {([
-            ["peso", "Peso (kg)"], ["altura", "Altura (cm)"],
-            ["cintura", "Cintura"], ["quadril", "Quadril"],
-            ["braco", "Braço"], ["coxa", "Coxa"],
-          ] as const).map(([key, label]) => (
+          {CAMPOS.filter(([key]) => completa || key === "peso" || key === "altura").map(([key, label]) => (
             <div key={key}>
               <label class="label">{label}</label>
               <input
@@ -158,6 +197,14 @@ export function AvaliacoesView() {
             </div>
           ))}
         </div>
+        {!completa && (
+          <div style={{ marginTop: 12 }}>
+            <RecursoPro
+              titulo="Avaliação completa"
+              texto="Cintura, quadril, braço e coxa entram na avaliação completa. No plano grátis você registra peso e altura."
+            />
+          </div>
+        )}
         <button type="button" class="btn-primary" style={{ marginTop: 16 }} onClick={salvar}>
           Salvar avaliação
         </button>
@@ -189,15 +236,25 @@ export function AvaliacoesView() {
       ) : lista.length === 0 ? (
         <EmptyState
           title="Nenhuma avaliação"
-          body="Registre peso, altura e circunferências para acompanhar a evolução."
+          body={completa ? "Registre peso, altura e circunferências para acompanhar a evolução." : "Registre peso e altura do aluno na primeira avaliação."}
           action={<button type="button" class="btn-primary" onClick={() => setCriando(true)}>Registrar avaliação</button>}
         />
-      ) : lista.map((av) => (
-        <button key={av.id} type="button" class="card stack-card card-button" onClick={() => setDetalhe(av)}>
-          <p class="card-title">{formatDateInput(av.data)}</p>
-          <p class="card-meta">Peso {av.peso} kg · Altura {av.altura} cm</p>
-        </button>
-      ))}
+      ) : (
+        <>
+          {lista.length >= 2 && (completa ? <Evolucao lista={lista} /> : (
+            <RecursoPro
+              titulo="Evolução entre avaliações"
+              texto="Compare a primeira e a última avaliação do aluno, medida por medida. Todas as avaliações seguem visíveis abaixo."
+            />
+          ))}
+          {lista.map((av) => (
+            <button key={av.id} type="button" class="card stack-card card-button" onClick={() => setDetalhe(av)}>
+              <p class="card-title">{formatDateInput(av.data)}</p>
+              <p class="card-meta">Peso {av.peso} kg · Altura {av.altura} cm</p>
+            </button>
+          ))}
+        </>
+      )}
     </div>
   );
 }
