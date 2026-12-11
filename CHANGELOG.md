@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Plano por tenant (grátis ou Personal Pro), ativado à mão pelo suporte.
+- Contador mensal de alunos ativos (America/Sao_Paulo), contado só na conclusão
+  do treino e uma vez por aluno no mês.
+- Grátis até 5 alunos ativos: no limite abre carência de 72h; depois dela só o
+  agendamento de aluno novo no mês fica parado. Caixa, agenda marcada, treinos em
+  andamento e leitura nunca travam.
+- Personal Pro libera relatórios e fechamento por período, avaliação física
+  completa com evolução, segundo personal e remove a linha "Treino marcado com o facin".
+
+**Upgrading:** aplicar `src/server/migrations/004-plg.sql` no D1. Para a ação de
+suporte, configurar o secret `FACIN_SUPORTE_TOKEN` (16+ caracteres); sem ele a rota
+fica desligada. `FACIN_SUPORTE_WHATSAPP` é opcional (botão na tela Meu plano).
+
 ## 0.7.1 - 2026-11-17
 
 - Fix upcoming schedule windows so fractional-second start times exclude classes

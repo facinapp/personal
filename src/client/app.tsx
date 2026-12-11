@@ -16,6 +16,9 @@ import { CaixaView } from "./components/caixa-view";
 import { LembretesView } from "./components/lembretes-view";
 import { MessagesView } from "./components/messages-view";
 import { SettingsView } from "./components/settings-view";
+import { RelatoriosView } from "./components/relatorios-view";
+import { PlanoView } from "./components/plano-view";
+import { PlanoAvisoTopo } from "./components/plano-aviso-topo";
 
 export function App() {
   const [logado, setLogado] = useState(false);
@@ -45,6 +48,15 @@ export function App() {
   }
 
   useEffect(() => { checarSessao(); }, []);
+
+  useEffect(() => {
+    const abrir = (e: Event) => {
+      setTela((e as CustomEvent<Tela>).detail);
+      setMaisAberto(false);
+    };
+    window.addEventListener("facin:tela", abrir);
+    return () => window.removeEventListener("facin:tela", abrir);
+  }, []);
 
   useEffect(() => {
     if (!logado) return;
@@ -93,6 +105,8 @@ export function App() {
         </button>
       </header>
 
+      {tela !== "plano" && <PlanoAvisoTopo key={tela} />}
+
       <main class="app-main" key={tela}>
         {tela === "hoje" && <HojeView />}
         {tela === "agenda" && <AgendaView />}
@@ -103,6 +117,8 @@ export function App() {
         {tela === "caixa" && <CaixaView />}
         {tela === "lembretes" && <LembretesView />}
         {tela === "mensagens" && <MessagesView />}
+        {tela === "relatorios" && <RelatoriosView />}
+        {tela === "plano" && <PlanoView />}
         {tela === "ajustes" && <SettingsView />}
       </main>
 

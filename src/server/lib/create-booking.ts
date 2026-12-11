@@ -16,6 +16,7 @@ import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts
 import { horarioOcupado } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
+import { podeAgendarAluno, MSG_LIMITE_PAINEL, MSG_LIMITE_PUBLICO } from "./plano.ts";
 
 export interface CreateBookingInput {
   tenant: string;
@@ -35,6 +36,8 @@ export interface CreateBookingInput {
 export interface CreateBookingResult {
   ok: boolean;
   error?: string;
+  /** "limite_mes" quando o plano grátis passou da carência. */
+  codigo?: string;
   bookingId?: number;
   identifier?: string;
   alunoId?: number;
@@ -154,6 +157,13 @@ export async function createBooking(
     "SELECT id, name FROM alunos WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
   );
+  if (!(await podeAgendarAluno(tenant, aluno?.id ?? null, now))) {
+    return {
+      ok: false,
+      codigo: "limite_mes",
+      error: input.origem === "painel" ? MSG_LIMITE_PAINEL : MSG_LIMITE_PUBLICO,
+    };
+  }
   if (!aluno) {
     const res = await run(
       "INSERT INTO alunos (tenant_id, name, email, phone, objetivo, observacoes) VALUES (?, ?, ?, ?, ?, ?)",

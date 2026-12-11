@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { run } from "./db.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -184,6 +185,8 @@ test("fase3: falta sem aviso consome crédito; falta avisada devolve", async () 
 test("fase3: avaliação física com data e histórico; frequência na ficha", async () => {
   const { req } = setup();
   const alunos = await req("/api/owner/alunos");
+  // Medidas completas são do Personal Pro (ver plg.test.ts para o grátis).
+  await run("INSERT INTO tenant_plano (tenant_id, plano) VALUES ('default', 'pago')");
   const alunoId = alunos.body.alunos[0].id as number;
   const a1 = await req(`/api/owner/alunos/${alunoId}/avaliacoes`, {
     method: "POST",

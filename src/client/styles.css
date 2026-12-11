@@ -752,3 +752,95 @@ body {
   .app-shell, .login-shell, .landing { overflow-x: hidden; }
 }
 
+
+/* ---------- Plano ---------- */
+.plano-aviso {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-height: 48px;
+  margin: 0 0 12px;
+  padding: 12px;
+  border-radius: 12px;
+  text-align: left;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+.plano-aviso--alerta {
+  color: var(--color-warn-text);
+  background: var(--color-warn-bg);
+  border: 1px solid var(--color-warn-border);
+}
+.plano-aviso--info {
+  color: var(--color-success-text);
+  background: var(--color-tint);
+  border: 1px solid var(--color-border-hairline);
+}
+.plano-aviso__link {
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.plano-card { margin-bottom: 12px; }
+.plano-uso {
+  margin: 12px 0 0;
+  font-size: 2.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.plano-uso__teto {
+  font-size: 1.25rem;
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+.plano-barra {
+  height: 8px;
+  margin: 12px 0;
+  border-radius: 999px;
+  background: var(--color-subtle);
+  overflow: hidden;
+}
+.plano-barra__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--color-brand);
+}
+.plano-barra__fill.is-cheio { background: var(--color-warn-border); }
+
+.plano-pill--pro { background: var(--color-success-bg); color: var(--color-success-text); }
+.plano-pill--gratis { background: var(--color-subtle); color: var(--color-text-secondary); }
+
+.plano-recursos {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.plano-recurso {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.plano-recurso .pill,
+.plano-card .pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.recurso-pro { margin-bottom: 12px; }
+.recurso-pro__pill { background: var(--color-tint); color: var(--color-brand); }
+
+.marca-facin {
+  margin: 16px 0 0;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+.marca-facin a {
+  color: var(--color-brand);
+  font-weight: 600;
+  text-decoration: none;
+}

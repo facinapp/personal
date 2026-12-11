@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor, type Pacote } from "../api";
 import { LoadState } from "../components/load-state";
+import { MarcaFacin } from "../components/marca-facin";
 
 function formatBRL(value: number): string {
   return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -10,6 +11,7 @@ function formatBRL(value: number): string {
 export function Vitrine() {
   const slug = window.location.pathname.split("/p/")[1]?.split("/")[0] ?? "";
   const [nome, setNome] = useState("");
+  const [marca, setMarca] = useState(false);
   const [aulas, setAulas] = useState<Aula[]>([]);
   const [professores, setProfessores] = useState<Professor[]>([]);
   const [pacotes, setPacotes] = useState<Pacote[]>([]);
@@ -21,8 +23,9 @@ export function Vitrine() {
     setCarregando(true);
     const qs = `?tenant=${encodeURIComponent(slug)}`;
     try {
-      const loja = await api<{ nome: string }>("GET", `/api/public/loja${qs}`);
+      const loja = await api<{ nome: string; marca_facin?: boolean }>("GET", `/api/public/loja${qs}`);
       setNome(loja.nome || slug);
+      setMarca(loja.marca_facin !== false);
       const a = await api<{ aulas: Aula[] }>("GET", `/api/public/aulas${qs}`);
       setAulas(a.aulas);
       const p = await api<{ professores: Professor[] }>("GET", `/api/public/professores${qs}`);
@@ -105,6 +108,7 @@ export function Vitrine() {
         <p style={{ margin: "8px 0 0" }}>
           <a href="/privacidade" style={{ color: "#12663D" }}>Política de Privacidade</a>
         </p>
+        <MarcaFacin visivel={marca} />
       </footer>
     </div>
   );

@@ -21,6 +21,8 @@ import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente
 import { ensureSeeded } from "../seed.ts";
 import { isValidDateBR } from "../../shared/format.ts";
 import { mesDe } from "../lib/retencao.ts";
+import { estadoPlano, recursoLiberado, registrarTreinoConcluido, MSG_RECURSO_PAGO } from "../lib/plano.ts";
+import { relatorioPeriodo, caixaPeriodo, validarPeriodo } from "../lib/relatorios.ts";
 
 export const ownerRoutes = new Hono();
 
@@ -85,6 +87,41 @@ ownerRoutes.get("/api/owner/caixa", async (c) => {
   const data = c.req.query("data") ?? todayISO();
   const caixa = await caixaDoDia(tenant, data);
   return c.json(caixa);
+});
+
+/* ---------- Plano, relatórios e fechamento por período ---------- */
+
+ownerRoutes.get("/api/owner/plano", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const estado = await estadoPlano(tenant);
+  return c.json({ ...estado, suporte_whatsapp: (c.env?.FACIN_SUPORTE_WHATSAPP as string) || "" });
+});
+
+ownerRoutes.get("/api/owner/relatorios", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  if (!(await recursoLiberado(tenant, "relatorios"))) {
+    return c.json({ codigo: "recurso_pago", error: MSG_RECURSO_PAGO }, 403);
+  }
+  const inicio = c.req.query("inicio") ?? "";
+  const fim = c.req.query("fim") ?? "";
+  const erro = validarPeriodo(inicio, fim);
+  if (erro) return c.json({ error: erro }, 400);
+  return c.json(await relatorioPeriodo(tenant, inicio, fim));
+});
+
+ownerRoutes.get("/api/owner/caixa/periodo", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  if (!(await recursoLiberado(tenant, "caixa_periodo"))) {
+    return c.json({ codigo: "recurso_pago", error: MSG_RECURSO_PAGO }, 403);
+  }
+  const inicio = c.req.query("inicio") ?? "";
+  const fim = c.req.query("fim") ?? "";
+  const erro = validarPeriodo(inicio, fim);
+  if (erro) return c.json({ error: erro }, 400);
+  return c.json(await caixaPeriodo(tenant, inicio, fim));
 });
 
 /* ---------- Agendamentos ---------- */
@@ -153,7 +190,7 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error, codigo: result.codigo }, result.codigo ? 403 : 400);
   const settings = await getSettings(tenant);
   const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Personal Piloto";
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -188,6 +225,7 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       [forma || booking.forma_pagamento || "", comissao, id, tenant],
     );
     await cancelarFilaPendente(tenant, id);
+    await registrarTreinoConcluido(tenant, booking.aluno_id, id);
   } else if (to === "cancelado") {
     await cancelBooking(tenant, id);
     await cancelarFilaPendente(tenant, id);
@@ -229,7 +267,12 @@ ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
 
 /* ---------- Cadastros ---------- */
 
-function crud(table: string, cols: string[], required: string[], defaults: Record<string, unknown> = {}) {
+type AntesDeCriar = (tenant: string) => Promise<{ error: string; codigo: string } | null>;
+
+function crud(
+  table: string, cols: string[], required: string[], defaults: Record<string, unknown> = {},
+  antesDeCriar?: AntesDeCriar,
+) {
   const r = new Hono();
   r.get("/", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
@@ -248,6 +291,8 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
         return c.json({ error: `Informe ${col}.` }, 400);
       }
     }
+    const barrado = antesDeCriar ? await antesDeCriar(tenant) : null;
+    if (barrado) return c.json(barrado, 403);
     const values = cols.map((col) => body[col] ?? defaults[col] ?? null);
     const res = await run(
       `INSERT INTO ${table} (tenant_id, ${cols.join(", ")}) VALUES (?, ${cols.map(() => "?").join(", ")})`,
@@ -279,7 +324,19 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
 }
 
 ownerRoutes.route("/api/owner/alunos", crud("alunos", ["name", "email", "phone", "objetivo", "observacoes", "nao_receber_whatsapp"], ["name", "phone"], { email: "", objetivo: "", observacoes: "", nao_receber_whatsapp: 0 }));
-ownerRoutes.route("/api/owner/professores", crud("professores", ["name", "email", "title", "color", "comissao_percent"], ["name"], { email: "", title: "", color: "#12663D", comissao_percent: 0 }));
+async function limiteProfissionais(tenant: string) {
+  const estado = await estadoPlano(tenant);
+  const row = await get<{ n: number }>("SELECT COUNT(*) as n FROM professores WHERE tenant_id = ?", [tenant]);
+  if (Number(row?.n ?? 0) < estado.limite_profissionais) return null;
+  return {
+    codigo: "recurso_pago",
+    error: estado.plano === "pago"
+      ? "Você já usa todos os personais do seu plano. Peça um usuário extra ao suporte do facin."
+      : "O segundo personal no painel faz parte do Personal Pro. Peça a ativação ao suporte do facin.",
+  };
+}
+
+ownerRoutes.route("/api/owner/professores", crud("professores", ["name", "email", "title", "color", "comissao_percent"], ["name"], { email: "", title: "", color: "#12663D", comissao_percent: 0 }, limiteProfissionais));
 ownerRoutes.route("/api/owner/aulas", crud("aulas", ["name", "description", "duration", "price", "color", "category"], ["name"], { description: "", color: "#12663D", category: "treino", duration: 60, price: 80 }));
 ownerRoutes.route("/api/owner/pacotes", crud("pacotes", ["nome", "aulas_inclusas", "preco", "validade_dias", "ativo"], ["nome"], { preco: 0, validade_dias: 30, ativo: 1 }));
 
@@ -353,6 +410,12 @@ ownerRoutes.post("/api/owner/alunos/:id/avaliacoes", async (c) => {
   const braco = Number(body?.braco ?? 0);
   const coxa = Number(body?.coxa ?? 0);
   if (!(peso >= 0) || !(altura >= 0)) return c.json({ error: "Peso e altura inválidos." }, 400);
+  if ((cintura > 0 || quadril > 0 || braco > 0 || coxa > 0) && !(await recursoLiberado(tenant, "avaliacao_completa"))) {
+    return c.json({
+      codigo: "recurso_pago",
+      error: "Cintura, quadril, braço e coxa fazem parte da avaliação completa do Personal Pro. No plano grátis você registra peso e altura.",
+    }, 403);
+  }
   const res = await run(
     `INSERT INTO avaliacoes_fisicas (tenant_id, aluno_id, data, peso, altura, cintura, quadril, braco, coxa)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

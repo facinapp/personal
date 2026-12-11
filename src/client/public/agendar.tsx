@@ -1,6 +1,7 @@
 /** Agenda pública em 3 passos: treino, horário, dados do aluno. */
 import { useEffect, useState } from "preact/hooks";
 import { api, type Aula, type Professor, type Agendamento } from "../api";
+import { MarcaFacin } from "../components/marca-facin";
 
 function formatBRL(value: number): string {
   return (value ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -61,7 +62,7 @@ export function Agendar() {
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
   const [sucesso, setSucesso] = useState<null | {
-    identifier: string; credito_origem: string;
+    identifier: string; credito_origem: string; marca_facin?: boolean;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
   }>(null);
   const [meus, setMeus] = useState<Agendamento[] | null>(null);
@@ -119,7 +120,7 @@ export function Agendar() {
       const iso = parseDateBR(data);
       if (!iso) throw new Error("Data inválida.");
       const d = await api<{
-        identifier: string; credito_origem: string;
+        identifier: string; credito_origem: string; marca_facin?: boolean;
         total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
       }>("POST", `/api/public/agendamentos${qs}`, {
         nome, telefone, email, aula_id: aulaId, professor_id: professorId,
@@ -252,6 +253,7 @@ export function Agendar() {
         <p style={{ marginTop: 16, textAlign: "center" }}>
           <a href={tenantParam ? `/p/${tenantParam}` : "/"} style={{ color: "#12663D" }}>Voltar</a>
         </p>
+        <MarcaFacin visivel={sucesso.marca_facin !== false} />
       </div>
     );
   }

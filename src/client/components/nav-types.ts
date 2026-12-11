@@ -9,6 +9,8 @@ export type Tela =
   | "caixa"
   | "lembretes"
   | "mensagens"
+  | "relatorios"
+  | "plano"
   | "ajustes";
 
 export const TELAS_PRINCIPAIS: Tela[] = ["hoje", "agenda", "alunos", "caixa"];
@@ -23,5 +25,7 @@ export const TODAS_TELAS: Array<{ id: Tela; nome: string; blurb: string }> = [
   { id: "caixa", nome: "Caixa", blurb: "Receita do dia e comissões" },
   { id: "lembretes", nome: "Lembretes", blurb: "Fila de WhatsApp pendente" },
   { id: "mensagens", nome: "Mensagens", blurb: "Avisos manuais para a base" },
+  { id: "relatorios", nome: "Relatórios", blurb: "Receita e frequência por período" },
+  { id: "plano", nome: "Meu plano", blurb: "Alunos ativos no mês e limite" },
   { id: "ajustes", nome: "Ajustes", blurb: "Horários, sinal e regras" },
 ];
