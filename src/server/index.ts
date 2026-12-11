@@ -11,6 +11,7 @@ import { lembretesRoutes } from "./routes/lembretes.ts";
 import { retencaoRoutes } from "./routes/retencao.ts";
 import { mensagensRoutes } from "./routes/mensagens.ts";
 import { registerPrivacidadeRoute } from "./routes/privacidade.ts";
+import { suporteRoutes } from "./routes/suporte.ts";
 
 export type Env = {
   Bindings: {
@@ -25,6 +26,8 @@ export type Env = {
     FACIN_JWT_SECRET?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
+    FACIN_SUPORTE_TOKEN?: string;
+    FACIN_SUPORTE_WHATSAPP?: string;
   };
   Variables: {
     tenantId: string;
@@ -69,7 +72,8 @@ export function createApp(): Hono<Env> {
   // /agendar, a /p/<slug> e a /privacidade NUNCA passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";
-    if (path.startsWith("/api/public/") || ABERTO.includes(path)) {
+    // /api/suporte/* tem guarda própria (secret do suporte), nunca token de dono.
+    if (path.startsWith("/api/public/") || path.startsWith("/api/suporte/") || ABERTO.includes(path)) {
       await next();
       return;
     }
@@ -96,6 +100,7 @@ export function createApp(): Hono<Env> {
   app.route("/", lembretesRoutes);
   app.route("/", retencaoRoutes);
   app.route("/", mensagensRoutes);
+  app.route("/", suporteRoutes);
 
   return app;
 }

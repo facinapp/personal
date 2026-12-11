@@ -14,8 +14,15 @@ import { getBookingByIdentifier, horarioOcupado, listBookingsForAluno } from "..
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
+import { getPlano } from "../lib/plano.ts";
 
 export const publicRoutes = new Hono();
+
+/** Linha "Treino marcado com o facin": só no plano grátis. Só expõe um booleano. */
+async function mostrarMarca(tenant: string): Promise<boolean> {
+  const plano = await getPlano(tenant).catch(() => null);
+  return plano?.plano !== "pago";
+}
 
 function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
@@ -32,6 +39,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
   return c.json({
     tenant,
     nome: shopName,
+    marca_facin: await mostrarMarca(tenant),
     whatsapp: settings.whatsapp || row?.whatsapp || "",
     endereco: settings.endereco,
     horarios: settings.horarios,
@@ -198,7 +206,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error, codigo: result.codigo }, result.codigo ? 403 : 400);
   const settings = await getSettings(tenant);
   const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Personal Piloto";
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -207,6 +215,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   return c.json({
     ok: true,
     identifier: result.identifier,
+    marca_facin: await mostrarMarca(tenant),
     credito_origem: result.creditoOrigem,
     total: result.total,
     sinal_valor: result.sinalValor,
