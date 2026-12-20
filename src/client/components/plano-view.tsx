@@ -3,6 +3,7 @@ import { LoadState } from "./load-state";
 import { PlanoAviso } from "./plano-aviso";
 import { ScreenHeader } from "./ui";
 import { nomeDoMes, usePlano, type RecursoPago } from "./use-plano";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 const RECURSOS: Array<{ id: RecursoPago; nome: string; texto: string }> = [
   { id: "relatorios", nome: "Relatórios", texto: "Receita e frequência por período, para ver quem está sumindo." },
@@ -26,6 +27,7 @@ function formatarData(iso: string): string {
 }
 
 export function PlanoView() {
+  const tlp = useThelinkpays();
   const { plano, erro, carregando, recarregar } = usePlano();
 
   if (carregando || !plano) {
@@ -69,6 +71,8 @@ export function PlanoView() {
         {pago && plano.ativado_em && <p class="card-meta-soft">Ativo desde {formatarData(plano.ativado_em)}.</p>}
       </div>
 
+      <AssinarThelinkpays estado={tlp} />
+      {!tlp?.ligado && (<>
       {!pago && (
         <div class="card stack-card">
           <p class="card-title">Como funciona o limite</p>
@@ -113,6 +117,7 @@ export function PlanoView() {
           )}
         </div>
       )}
+      </>)}
     </div>
   );
 }
