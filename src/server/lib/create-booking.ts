@@ -15,7 +15,7 @@ import { nextBookingIdentifier } from "./identifiers.ts";
 import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
 import { horarioOcupado } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
-import { buildPixPayload } from "./pix.ts";
+import { buildPixPayload } from "../core/pix.ts";
 import { podeAgendarAluno, MSG_LIMITE_PAINEL, MSG_LIMITE_PUBLICO } from "./plano.ts";
 
 export interface CreateBookingInput {
