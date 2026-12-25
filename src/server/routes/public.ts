@@ -7,12 +7,13 @@
  *
  * Consultar, cancelar e remarcar exigem o código do agendamento E o
  * telefone (nenhuma rota lista agendamentos só pelo telefone), com limite
- * por IP (LIMITE_CONSULTA). A resposta traz só código, data, hora, treino,
+ * por personal e IP (LIMITE_CONSULTA), e só com o código novo, que tem
+ * final aleatório (`AGD-N-XXXXXX`); o antigo é recusado aqui. A resposta traz só código, data, hora, treino,
  * nome do personal e status. Nunca observações, objetivo, avaliação física,
  * valores, Pix, nome ou telefone do aluno.
  *
- * Agendar tem limite por IP e personal (LIMITE_PUBLICO) e teto de tamanho
- * nos textos. Personal que não existe (sem linha em `tenants`, fora o
+ * Agendar tem limite por IP e personal (LIMITE_PUBLICO), contado só
+ * depois de o formulário passar, e teto de tamanho nos textos. Personal que não existe (sem linha em `tenants`, fora o
  * piloto `default`) responde 404 antes de criar qualquer linha.
  */
 import { Hono } from "hono";
@@ -21,12 +22,13 @@ import { tenantId } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking, isPastDateTime } from "../lib/create-booking.ts";
 import { getBookingByIdentifier, horarioOcupado, listBookingsForAluno, type BookingRow } from "../lib/bookings.ts";
-import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
+import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 import { getPlano } from "../lib/plano.ts";
 import { DEFAULT_TENANT } from "../lib/tenancy.ts";
 import { LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
+import { codigoPublicoValido } from "../lib/identifiers.ts";
 
 export const publicRoutes = new Hono();
 
@@ -43,12 +45,35 @@ async function personalExiste(tenant: string): Promise<boolean> {
 publicRoutes.use("/api/public/*", async (c, next) => {
   const path = c.req.path;
   if (path === "/api/public/auth-config" || path === "/api/public/tenant") return next();
-  if (!(await personalExiste(tenantId(c)))) return c.json({ error: "Personal não encontrado." }, 404);
+  const tenant = tenantId(c);
+  if (!(await personalExiste(tenant))) {
+    // Endereço que já foi trocado: 404 também (nada é criado nele), com o
+    // endereço novo para a tela mandar o aluno para lá.
+    const antigo = await get<{ tenant_id: string }>("SELECT tenant_id FROM slugs_antigos WHERE slug = ?", [tenant]);
+    if (antigo) return c.json({ error: "Este personal mudou de endereço.", endereco_novo: antigo.tenant_id }, 404);
+    return c.json({ error: "Personal não encontrado." }, 404);
+  }
   return next();
 });
 
-async function limiteConsulta(c: Parameters<typeof ipDoPedido>[0]): Promise<number> {
-  return tentar([[`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+/** Consultar, cancelar e remarcar: por personal e IP (uma rajada numa agenda não trava as outras). */
+async function limiteConsulta(c: Parameters<typeof ipDoPedido>[0], tenant: string): Promise<number> {
+  return tentar([[`consulta:${tenant}:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+}
+
+const MSG_CODIGO_ANTIGO = "Este código é de antes da agenda nova. Para consultar, cancelar ou remarcar, fale com o personal.";
+
+/**
+ * O código que a agenda pública aceita: só o novo, com o final aleatório
+ * (`AGD-N-XXXXXX`). O antigo (`AGD-N`) é sequencial e adivinhável: o
+ * personal ainda vê e mexe nele no painel, mas aqui ele é recusado.
+ */
+function conferirCodigo(codigo: string): string | null {
+  if (!codigo) return "Informe o código do agendamento.";
+  if (!codigoPublicoValido(codigo)) {
+    return /^[A-Z]{1,10}-\d{1,12}$/.test(codigo) ? MSG_CODIGO_ANTIGO : "Código inválido. Confira o código do agendamento.";
+  }
+  return null;
 }
 
 /** Teto dos textos que o público grava (nome, e-mail, observações, objetivo). */
@@ -221,6 +246,23 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
   return c.json({ aula, data, horarios });
 });
 
+/** As mesmas conferências de formato que `createBooking` faz, sem tocar no banco. */
+function conferirFormulario(body: {
+  nome?: string; telefone?: string; aula_id?: number; professor_id?: number;
+  data?: string; hora?: string; termo_aceito?: boolean;
+}): string | null {
+  if (String(body.nome ?? "").trim().length < 2) return "Informe o nome completo.";
+  if (!isValidPhoneBR(digitsOnly(String(body.telefone ?? "")))) return "Informe o telefone com DDD.";
+  if (body.termo_aceito !== true) return "É preciso aceitar o termo de responsabilidade.";
+  const aulaId = Number(body.aula_id ?? 0);
+  if (!Number.isInteger(aulaId) || aulaId <= 0) return "Escolha o treino.";
+  const professorId = Number(body.professor_id ?? 0);
+  if (!Number.isInteger(professorId) || professorId < 0) return "Escolha o personal.";
+  if (!isValidDateBR(String(body.data ?? ""))) return "Data inválida.";
+  if (!isValidTimeBR(String(body.hora ?? ""))) return "Hora inválida.";
+  return null;
+}
+
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
@@ -236,6 +278,10 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
       return c.json({ error: `Texto longo demais em ${campo} (máximo ${max} caracteres).` }, 400);
     }
   }
+  // O formulário é conferido ANTES de contar no limite: erro de digitação
+  // não gasta tentativa de quem divide o IP (Wi-Fi do estúdio, operadora).
+  const erroForm = conferirFormulario(body);
+  if (erroForm) return c.json({ error: erroForm }, 400);
   // Por IP e personal (sem teto por personal inteiro: isso deixaria um
   // estranho travar a agenda de alguém de fora).
   const espera = await tentar([[`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO]]);
@@ -306,12 +352,13 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
  */
 publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
   const tenant = tenantId(c);
-  const espera = await limiteConsulta(c);
+  const espera = await limiteConsulta(c, tenant);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const telefone = digitsOnly(c.req.query("telefone") ?? "");
   const codigo = String(c.req.query("codigo") ?? "").trim().toUpperCase().slice(0, 40);
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  if (!codigo) return c.json({ error: "Informe o código do agendamento." }, 400);
+  const erroCodigo = conferirCodigo(codigo);
+  if (erroCodigo) return c.json({ error: erroCodigo }, 400);
   const booking = await getBookingByIdentifier(tenant, codigo);
   if (!booking || booking.aluno_phone !== telefone) return c.json({ agendamentos: [] });
   return c.json({ agendamentos: [agendamentoPublico(booking)] });
@@ -320,12 +367,14 @@ publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
 publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const espera = await limiteConsulta(c);
+  const espera = await limiteConsulta(c, tenant);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
-  const identifier = c.req.param("id");
+  const identifier = String(c.req.param("id") ?? "").trim().toUpperCase().slice(0, 40);
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const erroCodigo = conferirCodigo(identifier);
+  if (erroCodigo) return c.json({ error: erroCodigo }, 400);
   const booking = await getBookingByIdentifier(tenant, identifier);
   if (!booking || booking.aluno_phone !== telefone) {
     return c.json({ error: "Agendamento não encontrado." }, 404);
@@ -333,21 +382,26 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   if (booking.status === "concluido" || booking.status === "cancelado" || booking.status === "falta" || booking.status === "falta_avisada") {
     return c.json({ error: "Este agendamento não pode ser cancelado." }, 400);
   }
-  await cancelBooking(tenant, booking.id);
+  if (!(await cancelBooking(tenant, booking.id))) {
+    return c.json({ error: "Este agendamento não pode ser cancelado." }, 400);
+  }
+  await cancelarFilaPendente(tenant, booking.id);
   return c.json({ ok: true });
 });
 
 publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const espera = await limiteConsulta(c);
+  const espera = await limiteConsulta(c, tenant);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
-  const identifier = c.req.param("id");
+  const identifier = String(c.req.param("id") ?? "").trim().toUpperCase().slice(0, 40);
   const body = await c.req.json().catch(() => null) as {
     telefone?: string; data?: string; hora?: string; professor_id?: number;
   } | null;
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
+  const erroCodigo = conferirCodigo(identifier);
+  if (erroCodigo) return c.json({ error: erroCodigo }, 400);
   if (!isValidDateBR(String(body?.data ?? ""))) return c.json({ error: "Data inválida." }, 400);
   const booking = await getBookingByIdentifier(tenant, identifier);
   if (!booking || booking.aluno_phone !== telefone) {
@@ -390,10 +444,22 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
     ignoreBookingId: booking.id,
   });
   if (ocupado) return c.json({ error: "Este horário já está ocupado." }, 409);
-  await run(
-    "UPDATE agendamentos SET scheduled_date = ?, start_time = ?, end_time = ?, professor_id = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-    [String(body!.data), hora, fimHora, professorId, booking.id, tenant],
+  // Muda só se o horário continua livre e o treino continua aberto, na
+  // mesma instrução que confere: duas remarcações ao mesmo tempo para o
+  // mesmo horário não passam as duas.
+  const mudou = await run(
+    `UPDATE agendamentos SET scheduled_date = ?, start_time = ?, end_time = ?, professor_id = ?, updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND status IN ('agendado', 'confirmado')
+       AND NOT EXISTS (
+         SELECT 1 FROM agendamentos o
+         WHERE o.tenant_id = ? AND o.scheduled_date = ? AND (o.professor_id = ? OR o.aluno_id = ?)
+           AND o.status IN ('agendado', 'confirmado', 'concluido')
+           AND o.start_time < ? AND o.end_time > ? AND o.id <> ?
+       )`,
+    [String(body!.data), hora, fimHora, professorId, booking.id, tenant,
+     tenant, String(body!.data), professorId, booking.aluno_id, fimHora, hora, booking.id],
   );
+  if (!mudou.changes) return c.json({ error: "Este horário já está ocupado." }, 409);
   await limparFilaPendente(tenant, booking.id);
   const apt = await carregarAgendamentoFila(tenant, booking.id);
   if (apt) await gerarFilaParaAgendamento(tenant, nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined), apt, settings.lembrete_janelas);

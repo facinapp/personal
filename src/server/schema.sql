@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS tenants (
   conta_id TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
+-- Endereços que já foram de alguém (troca de endereço): reservados para
+-- sempre. `tenant_id` aponta para o endereço atual do personal.
+CREATE TABLE IF NOT EXISTS slugs_antigos (
+  slug TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS tenant_contas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,

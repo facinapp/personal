@@ -12,6 +12,8 @@
 --  - Tabela de tentativas para o limite de login, cadastro e rotas públicas.
 --  - Conta no thelinkpays por personal (tenants.conta_id). Os personais que
 --    já existem ficam com o próprio slug, que é a conta que já usam lá.
+--  - Endereços antigos reservados (slugs_antigos): depois de uma troca,
+--    ninguém mais pega o endereço que saiu.
 --  - Linha em `tenants` para todo personal antigo que não tem (criado pelo
 --    setup de PIN ou pelo modo piloto, antes do cadastro). Sem ela, o
 --    endereço dele parecia livre e as rotas públicas dele respondem 404.
@@ -30,3 +32,4 @@ INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT DISTINCT tenant
 INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT DISTINCT tenant_id, '', '' FROM alunos WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
 INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT DISTINCT tenant_id, '', '' FROM agendamentos WHERE tenant_id NOT IN (SELECT tenant_id FROM tenants);
 UPDATE tenants SET conta_id = tenant_id WHERE conta_id = '';
+CREATE TABLE IF NOT EXISTS slugs_antigos (slug TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')));

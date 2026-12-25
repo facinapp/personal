@@ -1,5 +1,14 @@
 /**
- * Identificadores de agendamento — `AGD-N` (AGD-1, AGD-2, ...).
+ * Identificadores de agendamento — `AGD-N-XXXXXX` (AGD-1-K7Q2PX, ...).
+ *
+ * O `N` é sequencial (o personal acha o treino pelo número); o final tem 6
+ * caracteres aleatórios (30 bits, sem 0/O/1/I). É esse código que o aluno
+ * usa, junto com o telefone, para consultar, cancelar ou remarcar pela
+ * agenda pública: só o número seria adivinhável (quem marca um treino em
+ * qualquer personal vê o último número e testa os vizinhos).
+ *
+ * Códigos antigos (`AGD-N`, sem o final) continuam valendo no painel, mas a
+ * agenda pública recusa (`codigoPublicoValido`): o aluno fala com o personal.
  *
  * O número vem de um contador ÚNICO do D1 (`_meta.booking_counter`),
  * incrementado numa instrução só (UPDATE ... RETURNING), sem corrida entre
@@ -12,6 +21,21 @@
 import { get, run } from "../db.ts";
 
 let alinhado = false;
+
+const ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** 6 caracteres aleatórios do ALFABETO (32 símbolos: 5 bits cada, 30 bits). */
+export function sufixoAleatorio(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes, (b) => ALFABETO[b & 31]).join("");
+}
+
+/** Formato que a agenda pública aceita: prefixo, número e o final aleatório. */
+const CODIGO_PUBLICO_RE = /^[A-Z]{1,10}-\d{1,12}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
+
+export function codigoPublicoValido(codigo: string): boolean {
+  return CODIGO_PUBLICO_RE.test(codigo);
+}
 
 async function alinharContador(): Promise<void> {
   await run("INSERT OR IGNORE INTO _meta (key, value) VALUES ('booking_counter', '0')");
@@ -37,5 +61,5 @@ export async function nextBookingIdentifier(): Promise<string> {
   const next = parseInt(row?.value ?? "", 10);
   if (!Number.isFinite(next)) throw new Error("Contador de agendamentos indisponível.");
   const prefix = await get<{ value: string }>("SELECT value FROM _meta WHERE key = 'booking_prefix'");
-  return `${prefix?.value || "AGD"}-${next}`;
+  return `${prefix?.value || "AGD"}-${next}-${sufixoAleatorio()}`;
 }

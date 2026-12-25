@@ -9,7 +9,8 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
+import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, definirPinDoDono } from "../lib/auth.ts";
+import { autorizado as suporteAutorizado } from "./suporte.ts";
 import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking, devolverCreditoPacote, usarCreditoPacote } from "../lib/create-booking.ts";
@@ -38,27 +39,44 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN do dono ---------- */
 
-// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
-// instalação nova. Um personal cadastrado só cria o PIN já logado na conta.
+/** Criar ou trocar o PIN logado: conta no limite do PIN antes de conferir a senha/PIN atual. */
+async function trocarPin(c: Parameters<typeof ipDoPedido>[0] & { req: { json: () => Promise<unknown> } }, tenant: string) {
+  const body = await c.req.json().catch(() => null) as { pin?: string; pin_novo?: string; pin_atual?: string; senha?: string } | null;
+  const chaveConta = `pin:${tenant}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return { status: 429 as const, body: { error: mensagemBloqueio(espera) } };
+  const result = await definirPinDoDono(tenant, {
+    pin: String(body?.pin_novo ?? body?.pin ?? ""),
+    pinAtual: typeof body?.pin_atual === "string" ? body.pin_atual : undefined,
+    senha: typeof body?.senha === "string" ? body.senha : undefined,
+  });
+  if (!result.ok) return { status: result.status ?? 400, body: { error: result.error } };
+  await limparTentativas(chaveConta);
+  return { status: 200 as const, body: { ok: true, token: result.token, tenant } };
+}
+
+// Com o token do dono: cria o PIN (pede a senha da conta). Sem token: só o
+// suporte (header x-facin-suporte = FACIN_SUPORTE_TOKEN) cria o primeiro PIN
+// do piloto `default` ou de um personal antigo sem conta. Sem o segredo, 404.
 ownerRoutes.post("/api/owner/setup", async (c) => {
-  const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const pin = String(body?.pin ?? "");
   const owner = await requireOwner(c as never);
   if (owner) {
-    const result = await criarPinDaConta(owner.tenant, pin);
-    if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
-    return c.json({ ok: true });
+    const r = await trocarPin(c as never, owner.tenant);
+    return c.json(r.body, r.status);
   }
-  const tenant = tenantId(c);
-  if (await ownerHasPin(c, tenant)) {
-    return c.json({ error: "PIN já criado para esta conta — entre com o PIN." }, 409);
-  }
-  const result = await setupOwnerPin(c, tenant, pin);
-  if (!result.ok) {
-    if (result.status === 409) return c.json({ error: "Entre com a conta do personal para criar o PIN." }, 401);
-    return c.json({ error: result.error }, result.status ?? 400);
-  }
+  if (suporteAutorizado(c as never) !== "ok") return c.json({ error: "Não encontrado." }, 404);
+  const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  const result = await setupOwnerPin(c, tenantId(c), String(body?.pin ?? ""));
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   return c.json({ ok: true });
+});
+
+// Ajustes › PIN do painel: criar ou trocar, com o PIN atual ou a senha.
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  const owner = await requireOwner(c as never);
+  if (!owner) return c.json({ error: "Login necessário." }, 401);
+  const r = await trocarPin(c as never, owner.tenant);
+  return c.json(r.body, r.status);
 });
 
 ownerRoutes.post("/api/owner/login", async (c) => {
@@ -238,30 +256,34 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       [booking.professor_id, tenant],
     );
     const comissao = calcularComissao(booking.total, professor?.comissao_percent ?? 0);
-    await run(
-      "UPDATE agendamentos SET status = 'concluido', forma_pagamento = ?, comissao_valor = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-      [forma || booking.forma_pagamento || "", comissao, id, tenant],
+    const mudou = await run(
+      "UPDATE agendamentos SET status = 'concluido', forma_pagamento = ?, comissao_valor = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND status = ?",
+      [forma || booking.forma_pagamento || "", comissao, id, tenant, booking.status],
     );
+    if (!mudou.changes) return c.json({ error: "O treino mudou enquanto isso — abra de novo." }, 409);
     await cancelarFilaPendente(tenant, id);
     await registrarTreinoConcluido(tenant, booking.aluno_id, id);
   } else if (to === "cancelado") {
-    await cancelBooking(tenant, id);
+    if (!(await cancelBooking(tenant, id))) return c.json({ error: "O treino mudou enquanto isso — abra de novo." }, 409);
     await cancelarFilaPendente(tenant, id);
   } else if (to === "falta" || to === "falta_avisada") {
-    await run(
-      "UPDATE agendamentos SET status = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-      [to, id, tenant],
+    // Só muda se o status ainda é o lido: dois toques não devolvem o crédito duas vezes.
+    const mudou = await run(
+      "UPDATE agendamentos SET status = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND status = ?",
+      [to, id, tenant, booking.status],
     );
+    if (!mudou.changes) return c.json({ error: "O treino mudou enquanto isso — abra de novo." }, 409);
     await cancelarFilaPendente(tenant, id);
     const consome = to === "falta" ? settings.falta_sem_aviso_consome : settings.falta_avisada_consome;
     if (booking.credito_origem === "pacote" && !consome) {
       await devolverCreditoPacote(tenant, booking.aluno_id, booking.pacote_aluno_id ?? 0);
     }
   } else {
-    await run(
-      "UPDATE agendamentos SET status = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-      [to, id, tenant],
+    const mudou = await run(
+      "UPDATE agendamentos SET status = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND status = ?",
+      [to, id, tenant, booking.status],
     );
+    if (!mudou.changes) return c.json({ error: "O treino mudou enquanto isso — abra de novo." }, 409);
   }
   const updated = await getBooking(tenant, id);
   return c.json({ ok: true, booking: updated });
@@ -349,7 +371,18 @@ function crud(
     if (table === "alunos") {
       // Excluir o aluno apaga a ficha, as avaliações e os pacotes (cascata);
       // as observações dele nos agendamentos (lesões, saúde) também saem.
-      await run("UPDATE agendamentos SET observacoes = '' WHERE aluno_id = ? AND tenant_id = ?", [Number(c.req.param("id")), tenant]);
+      const alunoId = Number(c.req.param("id"));
+      await run("UPDATE agendamentos SET observacoes = '' WHERE aluno_id = ? AND tenant_id = ?", [alunoId, tenant]);
+      // Os treinos ainda abertos são cancelados (não ocupam mais o horário) e
+      // a fila de lembretes dele sai inteira: a mensagem leva o nome do aluno.
+      await run(
+        "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE aluno_id = ? AND tenant_id = ? AND status IN ('agendado', 'confirmado')",
+        [alunoId, tenant],
+      );
+      await run(
+        "DELETE FROM lembretes_fila WHERE tenant_id = ? AND agendamento_id IN (SELECT id FROM agendamentos WHERE aluno_id = ? AND tenant_id = ?)",
+        [tenant, alunoId, tenant],
+      );
     }
     await run(`DELETE FROM ${table} WHERE id = ? AND tenant_id = ?`, [Number(c.req.param("id")), tenant]);
     return c.json({ ok: true });

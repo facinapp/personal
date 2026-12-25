@@ -1,6 +1,6 @@
 /** Configurações do personal — horários, antecedência, lembretes, sinal e falta. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, setToken } from "../api";
 import { LoadState } from "./load-state";
 import { FeedbackErro, FeedbackOk, ScreenHeader } from "./ui";
 
@@ -30,6 +30,67 @@ interface Settings {
 }
 
 const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+
+/** PIN do painel: criar ou trocar, confirmando com o PIN atual ou a senha da conta. */
+function PinDoPainel() {
+  const [pinNovo, setPinNovo] = useState("");
+  const [confirmacao, setConfirmacao] = useState("");
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function salvarPin() {
+    setErro("");
+    setOk("");
+    if (!/^\d{6,8}$/.test(pinNovo)) {
+      setErro("O PIN novo precisa de 6 a 8 dígitos.");
+      return;
+    }
+    setSalvando(true);
+    try {
+      // A confirmação vale como PIN atual (só dígitos) ou como senha da conta.
+      const d = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", {
+        pin_novo: pinNovo,
+        pin_atual: /^\d{4,8}$/.test(confirmacao) ? confirmacao : undefined,
+        senha: confirmacao,
+      });
+      setToken(d.token, d.tenant);
+      setPinNovo("");
+      setConfirmacao("");
+      setOk("PIN salvo. Os outros aparelhos precisam entrar de novo.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div>
+      <h3 class="section-title">PIN do painel</h3>
+      <p style={{ margin: "0 0 12px", color: "#57534C", fontSize: 14 }}>
+        Para entrar pelo PIN neste aparelho. Crie ou troque confirmando com o PIN atual ou com a senha da conta.
+      </p>
+      {erro && <FeedbackErro>{erro}</FeedbackErro>}
+      {ok && <FeedbackOk>{ok}</FeedbackOk>}
+      <label class="label" htmlFor="cfg-pin-novo">PIN novo (6 a 8 dígitos)</label>
+      <input
+        id="cfg-pin-novo" class="field" inputMode="numeric" type="password" autoComplete="new-password" maxLength={8}
+        value={pinNovo}
+        onInput={(e) => setPinNovo((e.target as HTMLInputElement).value.replace(/\D/g, "").slice(0, 8))}
+      />
+      <label class="label" htmlFor="cfg-pin-conf" style={{ marginTop: 12 }}>PIN atual ou senha da conta</label>
+      <input
+        id="cfg-pin-conf" class="field" type="password" autoComplete="current-password" maxLength={200}
+        value={confirmacao}
+        onInput={(e) => setConfirmacao((e.target as HTMLInputElement).value)}
+      />
+      <button class="btn-secondary" style={{ marginTop: 12 }} disabled={salvando} onClick={salvarPin}>
+        {salvando ? "Salvando..." : "Salvar PIN"}
+      </button>
+    </div>
+  );
+}
 
 export function SettingsView() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -248,6 +309,8 @@ export function SettingsView() {
       <button class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
         {salvando ? "Salvando..." : "Salvar configurações"}
       </button>
+
+      <PinDoPainel />
     </div>
   );
 }

@@ -31,6 +31,9 @@ function setup(envExtra: Record<string, unknown> = {}) {
   return { req, sqlite };
 }
 
+const SUPORTE = "segredo-do-suporte-123";
+const PELO_SUPORTE = { "x-facin-suporte": SUPORTE };
+
 let contas = 0;
 async function criarPersonal(req: ReturnType<typeof setup>["req"], nome: string) {
   const n = ++contas;
@@ -77,8 +80,8 @@ test("setup: PIN de outro tenant dá 404; personal cadastrado sem token não gan
   const naoExiste = await req("POST", "/api/owner/setup", { pin: "1234" }, { "x-facin-tenant": "personal-alheio" });
   assert.equal(naoExiste.status, 404);
   const vitima = await criarPersonal(req, "Personal Alvo");
-  const ataque = await req("POST", "/api/owner/setup", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
-  assert.equal(ataque.status, 401);
+  const ataque = await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-tenant": vitima.tenant });
+  assert.equal(ataque.status, 404);
   const row = sqlite.prepare("SELECT pin_hash FROM owner_auth WHERE tenant_id = ?").get(vitima.tenant) as { pin_hash: string };
   assert.equal(row.pin_hash, "", "o PIN do personal foi gravado sem login");
   const login = await req("POST", "/api/owner/login", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
@@ -86,11 +89,14 @@ test("setup: PIN de outro tenant dá 404; personal cadastrado sem token não gan
   // Com o banco já tendo dono, o `default` também não cria PIN sem token.
   const piloto = await req("POST", "/api/owner/setup", { pin: "1234" });
   assert.equal(piloto.status, 404);
-  // Logado na conta, o dono cria o próprio PIN (uma vez).
-  const proprio = await req("POST", "/api/owner/setup", { pin: "5678" }, vitima.auth);
-  assert.equal(proprio.status, 200);
-  const deNovo = await req("POST", "/api/owner/setup", { pin: "9999" }, vitima.auth);
-  assert.equal(deNovo.status, 409);
+  // Logado na conta, o dono cria o próprio PIN confirmando a senha; trocar
+  // depois pede o PIN atual (ou a senha).
+  const semSenha = await req("POST", "/api/owner/setup", { pin: "567890" }, vitima.auth);
+  assert.equal(semSenha.status, 401);
+  const proprio = await req("POST", "/api/owner/setup", { pin: "567890", senha: "senha123" }, vitima.auth);
+  assert.equal(proprio.status, 200, JSON.stringify(proprio.body));
+  const deNovo = await req("POST", "/api/owner/setup", { pin: "999999" }, { authorization: `Bearer ${proprio.body.token}`, "x-facin-tenant": vitima.tenant });
+  assert.equal(deNovo.status, 401);
 });
 
 test("guarda: sem token é 401 mesmo sem PIN; token de outro personal também; Access não abre nada", async () => {
@@ -114,13 +120,13 @@ test("guarda: sem token é 401 mesmo sem PIN; token de outro personal também; A
 });
 
 test("limite: 5 PINs errados bloqueiam o 6º, até o certo; senha e cadastro também", async () => {
-  const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: SUPORTE });
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" }, PELO_SUPORTE)).status, 200);
   for (let i = 0; i < 5; i++) {
     const r = await req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": "203.0.113.9" });
     assert.equal(r.status, 401);
   }
-  const bloqueado = await req("POST", "/api/owner/login", { pin: "2468" }, { "cf-connecting-ip": "203.0.113.10" });
+  const bloqueado = await req("POST", "/api/owner/login", { pin: "246802" }, { "cf-connecting-ip": "203.0.113.10" });
   assert.equal(bloqueado.status, 429);
   assert.match(String(bloqueado.body.error), /tentativas|minuto/i);
 
@@ -409,8 +415,8 @@ test("órfão: cadastro com o nome de um personal antigo não recebe o endereço
 });
 
 test("limite: 30 PINs errados em paralelo passam no máximo 5", async () => {
-  const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: SUPORTE });
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" }, PELO_SUPORTE)).status, 200);
   const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
     req("POST", "/api/owner/login", { pin: String(1000 + i) }, { "cf-connecting-ip": `203.0.113.${100 + i}` })));
   const passaram = respostas.filter((r) => r.status !== 429).length;
@@ -423,15 +429,17 @@ test("público: agendar tem limite por IP; consultar também; personal que não 
   const { aula, professor } = await primeiros(req, conta.tenant);
   const ip = { "cf-connecting-ip": "192.0.2.77" };
   const status: number[] = [];
-  for (let i = 0; i < 11; i++) {
+  // LIMITE_PUBLICO: 30 por hora por IP e personal (em dias diferentes, para
+  // caberem na agenda).
+  for (let i = 0; i < 31; i++) {
     const r = await req("POST", `/api/public/agendamentos?tenant=${conta.tenant}`, {
       nome: `Aluno ${i}`, telefone: `(81) 93333-${String(1000 + i)}`, aula_id: aula, professor_id: professor,
-      data: proximoDiaUtil(), hora: `${String(7 + i).padStart(2, "0")}:00`, termo_aceito: true,
+      data: proximoDiaUtil(1 + Math.floor(i / 10) * 3), hora: `${String(7 + (i % 10)).padStart(2, "0")}:00`, termo_aceito: true,
     }, ip);
     status.push(r.status);
   }
-  assert.deepEqual(status.slice(0, 10).filter((s) => s !== 201), [], `os 10 primeiros: ${status.join(",")}`);
-  assert.equal(status[10], 429);
+  assert.deepEqual(status.slice(0, 30).filter((s) => s !== 201), [], `os 30 primeiros: ${status.join(",")}`);
+  assert.equal(status[30], 429);
   // Outro IP segue agendando: não existe trava do personal inteiro.
   const outroIp = await req("POST", `/api/public/agendamentos?tenant=${conta.tenant}`, {
     nome: "Aluno Outro IP", telefone: "(81) 93333-9999", aula_id: aula, professor_id: professor,
@@ -446,10 +454,11 @@ test("público: agendar tem limite por IP; consultar também; personal que não 
   assert.equal(gigante.status, 400);
 
   const consultas: number[] = [];
-  for (let i = 0; i < 11; i++) {
-    consultas.push((await req("GET", `/api/public/meus-agendamentos?telefone=81933331000&codigo=AGD-${i}&tenant=${conta.tenant}`, undefined, { "cf-connecting-ip": "192.0.2.90" })).status);
+  // LIMITE_CONSULTA: 20 em 15 min por IP e personal.
+  for (let i = 0; i < 21; i++) {
+    consultas.push((await req("GET", `/api/public/meus-agendamentos?telefone=81933331000&codigo=AGD-${i}-ABCDEF&tenant=${conta.tenant}`, undefined, { "cf-connecting-ip": "192.0.2.90" })).status);
   }
-  assert.equal(consultas[10], 429, consultas.join(","));
+  assert.equal(consultas[20], 429, consultas.join(","));
   const cancelar = await req("POST", `/api/public/agendamentos/AGD-1/cancelar?tenant=${conta.tenant}`, { telefone: "81933331000" }, { "cf-connecting-ip": "192.0.2.90" });
   assert.equal(cancelar.status, 429);
 

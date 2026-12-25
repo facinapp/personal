@@ -63,11 +63,11 @@ test("API: seed do piloto carrega treinos, personal e pacotes", async () => {
   assert.equal(loja.body.pix.configurado, false);
 });
 
-test("API: agendamento público cria AGD-N com termo e código", async () => {
+test("API: agendamento público cria AGD-N-XXXXXX com termo e código", async () => {
   const { req } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "AGD-1");
+  assert.match(body.identifier, /^AGD-1-[A-HJ-NP-Z2-9]{6}$/);
   assert.equal(body.booking.status, "agendado");
   assert.equal(body.total, 80);
   assert.equal(body.booking.start_time, "08:00");
@@ -76,9 +76,9 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   assert.equal(body.pix_payload, "");
   assert.equal(body.credito_origem, "avulso");
   assert.equal(body.lista_espera, undefined);
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=AGD-1");
+  const meus = await req(`/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=${body.identifier}`);
   assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
+  assert.equal(meus.body.agendamentos[0].identifier, body.identifier);
 });
 
 test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fechado", async () => {

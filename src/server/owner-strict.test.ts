@@ -17,7 +17,7 @@ const ACCESS_ENV = {
 function setup(envExtra: Record<string, unknown> = {}) {
   const { db } = makeTestDb();
   const app = createApp();
-  const env = { DB: db as never, FACIN_TENANT_ID: "default", ...envExtra };
+  const env = { DB: db as never, FACIN_TENANT_ID: "default", FACIN_SUPORTE_TOKEN: "segredo-do-suporte-strict", ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(path, {
       ...init,
@@ -96,12 +96,12 @@ test("owner-strict: token de sessão por PIN → 200 (CF_ACCESS_* no ambiente n�
   const { req } = setup(ACCESS_ENV);
   const setupPin = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
-  });
+    body: JSON.stringify({ pin: "654321" }),
+  }, { "x-facin-suporte": "segredo-do-suporte-strict" });
   assert.equal(setupPin.res.status, 200, JSON.stringify(setupPin.body));
   const login = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "4321" }),
+    body: JSON.stringify({ pin: "654321" }),
   });
   assert.equal(login.res.status, 200, JSON.stringify(login.body));
   const token = login.body.token as string;

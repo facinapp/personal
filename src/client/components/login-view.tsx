@@ -14,7 +14,6 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
   const [erroPin, setErroPin] = useState("");
   const [erroConta, setErroConta] = useState("");
   const [carregando, setCarregando] = useState(false);
-  const [criarPin, setCriarPin] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -34,17 +33,14 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
     setErroPin("");
     setCarregando(true);
     try {
-      if (criarPin) {
-        await api("POST", "/api/owner/setup", { pin });
-      }
       const d = await api<{ token: string; tenant: string }>("POST", "/api/owner/login", { pin });
       setToken(d.token, d.tenant);
       props.onLogin(d.tenant);
     } catch (e) {
       const msg = (e as Error).message;
       if (msg.includes("Nenhum PIN criado")) {
-        setCriarPin(true);
-        setErroPin("Crie o PIN de acesso do painel (4 a 8 dígitos). Só a primeira vez.");
+        // O PIN nasce em Ajustes, já logado na conta (com a senha).
+        setErroPin("Este painel ainda não tem PIN. Entre com a conta e crie o PIN em Ajustes › PIN do painel.");
       } else {
         setErroPin(msg);
       }
@@ -111,7 +107,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
         {modo === "pin" && (
           <div>
             {erroPin && <p class="feedback feedback--erro" role="alert">{erroPin}</p>}
-            <label class="label" htmlFor="pin">{criarPin ? "Crie o PIN de acesso" : "PIN de acesso"}</label>
+            <label class="label" htmlFor="pin">PIN de acesso</label>
             <input
               id="pin"
               class="field"
@@ -142,7 +138,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
               <button type="button" class="btn-secondary" onClick={() => setPin((p) => p.slice(0, -1))}>Apagar</button>
             </div>
             <button type="button" class="btn-primary" style={{ marginTop: 16 }} disabled={carregando || pin.length < 4} onClick={entrarPin}>
-              {carregando ? "Entrando..." : criarPin ? "Criar PIN e entrar" : "Entrar com PIN"}
+              {carregando ? "Entrando..." : "Entrar com PIN"}
             </button>
           </div>
         )}

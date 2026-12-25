@@ -69,6 +69,9 @@ const TABELAS_DO_TENANT = [
  */
 export async function slugEmUso(slug: string): Promise<boolean> {
   if (slug === DEFAULT_TENANT) return true;
+  // Endereço que já foi de alguém (trocado depois): reservado para sempre.
+  // Os links antigos (cartão, bio, WhatsApp) nunca abrem a agenda de outro.
+  if (await get("SELECT slug FROM slugs_antigos WHERE slug = ?", [slug])) return true;
   for (const tabela of ["tenants", ...TABELAS_DO_TENANT]) {
     const row = await get<{ tenant_id: string }>(`SELECT tenant_id FROM ${tabela} WHERE tenant_id = ? LIMIT 1`, [slug]);
     if (row) return true;
@@ -89,15 +92,20 @@ async function findOrCreateTenantForEmail(
   if (!isValidTenantSlug(slug)) slug = `personal-${Date.now().toString(36)}`;
   let candidate = slug;
   let n = 2;
-  while (await slugEmUso(candidate)) {
-    candidate = `${slug}-${n++}`;
-  }
   // conta_id = a conta no thelinkpays. Aleatória e fixa: não muda quando o
   // personal troca o endereço, e não dá para adivinhar pelo slug.
-  await run(
-    "INSERT INTO tenants (tenant_id, nome, whatsapp, conta_id) VALUES (?, ?, '', ?)",
-    [candidate, nomeEstudio, crypto.randomUUID()],
-  );
+  // INSERT OR IGNORE + changes: dois cadastros com o mesmo nome ao mesmo
+  // tempo não caem em 500; o segundo pega o próximo sufixo.
+  for (let tentativa = 0; ; tentativa++) {
+    while (await slugEmUso(candidate)) candidate = `${slug}-${n++}`;
+    const criado = await run(
+      "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp, conta_id) VALUES (?, ?, '', ?)",
+      [candidate, nomeEstudio, crypto.randomUUID()],
+    );
+    if (criado.changes) break;
+    if (tentativa >= 20) throw new EnderecoOcupado();
+    candidate = `${slug}-${n++}`;
+  }
   // owner_auth novo, nunca o segredo de alguém: se a linha já existe (corrida
   // com outro pedido), o cadastro para aqui sem emitir token.
   const auth = await run(
@@ -180,10 +188,16 @@ authRoutes.post("/api/auth/google", async (c) => {
   const claims = await verificarIdTokenGoogle(clientId, String(body?.id_token ?? ""));
   if (!claims) return c.json({ error: "Não consegui confirmar sua conta Google — tente de novo." }, 401);
   // Conta já ligada a este Google: entra.
-  const porSub = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
+  const porSub = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
   );
   if (porSub) {
+    // O código antigo gravava o google_sub de um token sem assinatura: um
+    // invasor pode ter plantado o id do Google DELE na conta de outra pessoa.
+    // Então o e-mail confirmado pelo Google tem de ser o e-mail da conta.
+    if (porSub.email.trim().toLowerCase() !== claims.email.trim().toLowerCase()) {
+      return c.json({ error: "Esta conta Google não é a desta conta. Entre com e-mail e senha ou fale com o suporte." }, 409);
+    }
     const token = await issueToken(porSub.tenant_id);
     return c.json({ ok: true, token, tenant: porSub.tenant_id });
   }
@@ -226,7 +240,10 @@ authRoutes.post("/api/auth/google", async (c) => {
  * inclusive plano, uso do mês e configurações.
  *
  * Endereço em uso (qualquer linha em qualquer tabela, inclusive de um
- * personal antigo sem linha em `tenants`) é 409. Nada do endereço de destino
+ * personal antigo sem linha em `tenants`, ou um endereço que já foi de
+ * alguém, em `slugs_antigos`) é 409. O endereço que sai fica em
+ * `slugs_antigos` para sempre: ninguém mais pega, e as rotas públicas
+ * nele respondem 404. Nada do endereço de destino
  * é apagado: não existe linha "solta" que possa ser jogada fora, porque as
  * rotas públicas não criam nada para um personal que não existe.
  */
@@ -236,7 +253,9 @@ authRoutes.post("/api/auth/slug", async (c) => {
   const tenant = owner.tenant;
   const body = await c.req.json().catch(() => null) as { slug?: string } | null;
   const slug = String(body?.slug ?? "").trim().toLowerCase();
-  if (!isValidTenantSlug(slug)) return c.json({ error: "Slug inválido. Use letras minúsculas, números e hífen." }, 400);
+  // Só o formato que o cadastro gera (sem `_`, sem hífen duplo): nada de
+  // `orf_a` ao lado de `orf-a`, quase igual ao endereço de outro personal.
+  if (!isValidTenantSlug(slug) || slugifyTenant(slug) !== slug) return c.json({ error: "Slug inválido. Use letras minúsculas, números e hífen." }, 400);
   if (slug === tenant) return c.json({ error: "Este já é o endereço do personal." }, 400);
   const atual = await get<{ slug_trocado_em: string }>(
     "SELECT slug_trocado_em FROM tenants WHERE tenant_id = ?", [tenant],
@@ -253,16 +272,25 @@ authRoutes.post("/api/auth/slug", async (c) => {
   if (await slugEmUso(slug)) return c.json({ error: "Este endereço já está em uso." }, 409);
   // Trava a troca numa instrução só: dois pedidos ao mesmo tempo não passam
   // os dois pela conferência de slug_trocado_em.
-  const trava = await run(
-    "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ? AND slug_trocado_em = ''",
-    [slug, tenant],
-  );
+  let trava: { changes?: number };
+  try {
+    trava = await run(
+      "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ? AND slug_trocado_em = ''",
+      [slug, tenant],
+    );
+  } catch {
+    // tenants.tenant_id é a chave: outro pedido criou o destino agora há pouco.
+    return c.json({ error: "Este endereço já está em uso." }, 409);
+  }
   if (!trava.changes) {
     return c.json({ error: "O endereço já foi trocado uma vez. Para trocar de novo, fale com o suporte." }, 403);
   }
   for (const table of TABELAS_DO_TENANT) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]);
   }
+  // O endereço antigo fica reservado para sempre, apontando para o novo.
+  await run("INSERT OR IGNORE INTO slugs_antigos (slug, tenant_id) VALUES (?, ?)", [tenant, slug]);
+  await run("UPDATE slugs_antigos SET tenant_id = ? WHERE tenant_id = ?", [slug, tenant]);
   const token = await issueToken(slug);
   return c.json({ ok: true, tenant: slug, token });
 });
