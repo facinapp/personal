@@ -345,10 +345,13 @@ O que o Worker garante, para que um personal que se cadastra nunca alcance os da
 - **Painel só com token do próprio personal.** Toda rota do dono exige o token assinado com o segredo do tenant (`owner_auth.jwt_secret`), com o tenant no token. Não existe modo piloto aberto, Cloudflare Access nem PIN/segredo global (`FACIN_OWNER_PIN`, `FACIN_JWT_SECRET`, `CF_ACCESS_*` foram removidos).
 - **PIN.** `/api/owner/setup` sem login só cria o primeiro PIN do piloto (`default`) numa instalação nova; outro tenant recebe 404. Um personal cadastrado cria o PIN já logado na conta. Nenhum PIN existente é sobrescrito.
 - **Login com Google** confere o ID token no Google (`aud`, `iss`, `exp`, e-mail verificado). Sem `GOOGLE_CLIENT_ID`, a rota responde 503.
-- **Limite de tentativas** (`core/limite.ts`): PIN e senha bloqueiam depois de 5 erros por tenant/e-mail ou 20 por IP em 15 minutos; cadastro (e-mail ou Google), no máximo 5 por IP por hora. PIN e senha usam PBKDF2 (o hash antigo é refeito no próximo login certo).
+- **Limite de tentativas** (`core/limite.ts`, `tentar`): a tentativa é contada antes de conferir, numa instrução só, então pedidos em paralelo não passam; cada bloqueio seguido dobra (até 24 h). PIN e senha: 5 por tenant/e-mail ou 20 por IP em 15 minutos; cadastro (e-mail ou Google): 5 por IP por hora; agendar pela agenda pública: 10 por hora por IP e personal; consultar, cancelar ou remarcar: 10 em 15 minutos por IP. PIN e senha usam PBKDF2 (o hash antigo é refeito no próximo login certo).
+- **Endereço em uso** é qualquer slug com linha em `tenants` ou em qualquer tabela do tenant (personal antigo sem linha em `tenants` inclusive). Cadastro nunca recebe esse endereço nem o segredo dele, e a troca de endereço responde 409 sem apagar nada. Agenda pública de personal que não existe responde 404 antes de criar qualquer linha.
+- **Google** entra só pela conta já ligada ao `google_sub`. Um e-mail que já tem conta com senha não é ligado pelo Google (409: entre com e-mail e senha), porque o cadastro não confirma o e-mail.
+- **Conta no thelinkpays** é `tenants.conta_id`, aleatória no cadastro e fixa: trocar o endereço leva a assinatura junto.
 - **Plano pago** só vem do thelinkpays ou do suporte (`/api/suporte/plano` com `FACIN_SUPORTE_TOKEN`); o dono não marca o pago pelo painel.
 - **Isolamento**: todo id que chega no pedido é conferido no tenant do pedido, e todo JOIN entre tabelas do tenant compara o `tenant_id`.
-- **Dados de saúde do aluno** (observações, objetivo, avaliação física) nunca saem por rota pública. "Meus agendamentos" pelo telefone devolve só código, data, hora, treino, personal e status; cancelar e remarcar pedem o código e o telefone. O agendamento público não reescreve a ficha de um aluno que já existe.
+- **Dados de saúde do aluno** (observações, objetivo, avaliação física) nunca saem por rota pública. Consultar, cancelar e remarcar pedem o código do agendamento E o telefone (nada é listado só pelo telefone) e devolvem só data, hora, treino, personal e status. O agendamento público não toca a ficha de um aluno que já existe e nunca gasta crédito de pacote: o personal desconta o crédito no painel ("Usar crédito do pacote"). Excluir o aluno apaga também as observações dos agendamentos dele.
 - **Pix por personal**: cada personal cadastra a própria chave em Configurações. `FACIN_PIX_*` e `FACIN_SHOP_NAME` do Worker só valem para o piloto `default`.
 - **Código do agendamento** (`AGD-N`) vem de um contador único e atômico, sem repetir.
 - **Troca de endereço** uma vez só, antes do plano pago, levando todas as tabelas do tenant.
@@ -358,5 +361,7 @@ Bancos que já existem precisam da migração `src/server/migrations/005-seguran
 ```sh
 npx wrangler d1 execute db-personal --remote --file src/server/migrations/005-seguranca.sql
 ```
+
+A 005 também cria a linha em `tenants` (e a `conta_id`) para todo personal antigo que só tinha `owner_auth` ou dados. Rode uma vez só: os `ALTER TABLE` falham na segunda.
 
 O núcleo comum (`src/server/core/`) é igual nos apps facin; não edite aqui (veja `src/server/core/README.md`).

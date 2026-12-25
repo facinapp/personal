@@ -52,13 +52,14 @@ export const PRIVACIDADE_HTML = `<!doctype html>
   </ul>
 
   <h2>Para que usamos os dados</h2>
-  <p>Usamos os dados para o agendamento, a ficha do aluno, o histórico de treinos e os lembretes.</p>
+  <p>Usamos os dados para o agendamento, a ficha do aluno, o histórico de treinos e os lembretes. Pela agenda pública, só quem tem o código do agendamento e o telefone vê o treino marcado, e só data, hora, treino e personal.</p>
 
   <h2>Compartilhamento</h2>
-  <p>Não vendemos os seus dados nem os compartilhamos com terceiros. Só o necessário para o facin funcionar, a hospedagem na Cloudflare e o login via Google.</p>
+  <p>Não vendemos os seus dados nem os compartilhamos com terceiros. Só o necessário para o facin funcionar, a hospedagem na Cloudflare e o login via Google. A assinatura do plano pago do personal é cobrada pelo thelinkpays, que recebe só a conta do personal, nunca dados de aluno.</p>
+  <p>Os dados do aluno pertencem ao personal com quem ele treina: o personal é quem decide o que guarda na ficha (o controlador, na LGPD), e o facin guarda e processa em nome dele.</p>
 
   <h2>Exclusão dos dados</h2>
-  <p>Para pedir a exclusão dos seus dados, fale com o personal com quem você treina. Apagamos os dados do aluno (nome, telefone e histórico) em até 30 dias.</p>
+  <p>Para pedir a exclusão dos seus dados, fale com o personal com quem você treina. Quando o personal exclui o aluno, a ficha, as avaliações, os pacotes e as observações dos agendamentos são apagados; pedidos feitos ao facin são atendidos em até 30 dias.</p>
 
   <h2>Contato</h2>
   <p><a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a></p>
