@@ -1,6 +1,6 @@
 /** Configurações do personal — horários, antecedência, lembretes, sinal e falta. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, setToken } from "../api";
 import { LoadState } from "./load-state";
 import { FeedbackErro, FeedbackOk, ScreenHeader } from "./ui";
 
@@ -23,10 +23,74 @@ interface Settings {
   sinal_valor: number;
   falta_sem_aviso_consome: boolean;
   falta_avisada_consome: boolean;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
 const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+
+/** PIN do painel: criar ou trocar, confirmando com o PIN atual ou a senha da conta. */
+function PinDoPainel() {
+  const [pinNovo, setPinNovo] = useState("");
+  const [confirmacao, setConfirmacao] = useState("");
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function salvarPin() {
+    setErro("");
+    setOk("");
+    if (!/^\d{6,8}$/.test(pinNovo)) {
+      setErro("O PIN novo precisa de 6 a 8 dígitos.");
+      return;
+    }
+    setSalvando(true);
+    try {
+      // A confirmação vale como PIN atual (só dígitos) ou como senha da conta.
+      const d = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", {
+        pin_novo: pinNovo,
+        pin_atual: /^\d{4,8}$/.test(confirmacao) ? confirmacao : undefined,
+        senha: confirmacao,
+      });
+      setToken(d.token, d.tenant);
+      setPinNovo("");
+      setConfirmacao("");
+      setOk("PIN salvo. Os outros aparelhos precisam entrar de novo.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div>
+      <h3 class="section-title">PIN do painel</h3>
+      <p style={{ margin: "0 0 12px", color: "#57534C", fontSize: 14 }}>
+        Para entrar pelo PIN neste aparelho. Crie ou troque confirmando com o PIN atual ou com a senha da conta.
+      </p>
+      {erro && <FeedbackErro>{erro}</FeedbackErro>}
+      {ok && <FeedbackOk>{ok}</FeedbackOk>}
+      <label class="label" htmlFor="cfg-pin-novo">PIN novo (6 a 8 dígitos)</label>
+      <input
+        id="cfg-pin-novo" class="field" inputMode="numeric" type="password" autoComplete="new-password" maxLength={8}
+        value={pinNovo}
+        onInput={(e) => setPinNovo((e.target as HTMLInputElement).value.replace(/\D/g, "").slice(0, 8))}
+      />
+      <label class="label" htmlFor="cfg-pin-conf" style={{ marginTop: 12 }}>PIN atual ou senha da conta</label>
+      <input
+        id="cfg-pin-conf" class="field" type="password" autoComplete="current-password" maxLength={200}
+        value={confirmacao}
+        onInput={(e) => setConfirmacao((e.target as HTMLInputElement).value)}
+      />
+      <button class="btn-secondary" style={{ marginTop: 12 }} disabled={salvando} onClick={salvarPin}>
+        {salvando ? "Salvando..." : "Salvar PIN"}
+      </button>
+    </div>
+  );
+}
 
 export function SettingsView() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -199,6 +263,29 @@ export function SettingsView() {
         </div>
       )}
 
+      <h3 class="section-title">Pix do personal</h3>
+      <p style={{ margin: "0 0 12px", color: "#57534C", fontSize: 14 }}>
+        O sinal cai nesta chave. Sem chave, a agenda não mostra Pix.
+      </p>
+      <label class="label" htmlFor="cfg-pix-chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+      <input
+        id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+        value={settings.pix_chave ?? ""}
+        onInput={(e) => setSettings({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+      />
+      <label class="label" htmlFor="cfg-pix-nome" style={{ marginTop: 12 }}>Nome de quem recebe</label>
+      <input
+        id="cfg-pix-nome" class="field" maxLength={25}
+        value={settings.pix_nome ?? ""}
+        onInput={(e) => setSettings({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+      />
+      <label class="label" htmlFor="cfg-pix-cidade" style={{ marginTop: 12 }}>Cidade</label>
+      <input
+        id="cfg-pix-cidade" class="field" maxLength={15}
+        value={settings.pix_cidade ?? ""}
+        onInput={(e) => setSettings({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+      />
+
       <h3 class="section-title">Regra de falta</h3>
       <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", marginBottom: 12 }}>
         <input
@@ -222,6 +309,8 @@ export function SettingsView() {
       <button class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
         {salvando ? "Salvando..." : "Salvar configurações"}
       </button>
+
+      <PinDoPainel />
     </div>
   );
 }

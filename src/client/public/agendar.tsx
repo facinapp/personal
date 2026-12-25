@@ -142,7 +142,7 @@ export function Agendar() {
     try {
       const d = await api<{ agendamentos: Agendamento[] }>(
         "GET",
-        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(telefone)}${tenantParam ? `&tenant=${encodeURIComponent(tenantParam)}` : ""}`,
+        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(telefone)}&codigo=${encodeURIComponent(sucesso?.identifier ?? "")}${tenantParam ? `&tenant=${encodeURIComponent(tenantParam)}` : ""}`,
       );
       setMeus(d.agendamentos);
     } catch (e) {
@@ -191,7 +191,7 @@ export function Agendar() {
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de aulas."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no treino.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no treino. Se você tem pacote, o personal desconta o crédito.`}
           </p>
           <button
             class="btn-secondary"
@@ -221,14 +221,14 @@ export function Agendar() {
           </div>
         )}
         <button class="btn-secondary" style={{ marginTop: 16 }} onClick={verMeus}>
-          Ver meus treinos
+          Ver situação deste treino
         </button>
         {meus && (
           <div style={{ marginTop: 16 }}>
-            <h2 style={{ fontSize: 19, margin: "0 0 12px" }}>Seus treinos</h2>
+            <h2 style={{ fontSize: 19, margin: "0 0 12px" }}>Situação do treino</h2>
             {meus.length === 0 && <p style={{ color: "#57534C" }}>Nenhum treino encontrado.</p>}
             {meus.map((b) => (
-              <div key={b.id} class="card" style={{ marginBottom: 12 }}>
+              <div key={b.identifier} class="card" style={{ marginBottom: 12 }}>
                 <p style={{ margin: 0, fontWeight: 600 }}>{b.identifier} · {b.aula_name}</p>
                 <p style={{ margin: "4px 0 0", color: "#4A4640", fontSize: 14 }}>
                   {formatISODateBR(b.scheduled_date)} às {b.start_time} · {b.status}

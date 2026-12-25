@@ -1,7 +1,11 @@
 /**
  * Ligação com o thelinkpays: é lá que o plano pago deste app é vendido.
  *
- *  - A conta (account) no thelinkpays é o `tenant_id`. Nunca o e-mail.
+ *  - A conta (account) no thelinkpays é `tenants.conta_id` (core/cobranca.ts
+ *    `contaDoTenant`): aleatória para quem se cadastrou, o slug da criação
+ *    para os antigos. Não muda quando o personal troca o endereço, então a
+ *    assinatura vai junto e quem pegar o slug antigo não herda o pago.
+ *    Nunca o e-mail.
  *  - Quem decide o que o grátis libera continua sendo o plano local
  *    (tabela tenant_plano). Este arquivo só sincroniza a linha do tenant:
  *      pago no thelinkpays  -> plano 'pago', origem 'thelinkpays';
@@ -15,7 +19,30 @@
  * pedido, antes das rotas.
  */
 import { get, run } from "../db.ts";
-import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "./thelinkpays-sdk.ts";
+import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "../core/thelinkpays-sdk.ts";
+import { contaDoTenant } from "../core/cobranca.ts";
+
+/**
+ * A conta do personal no thelinkpays. Um personal criado pelo código antigo
+ * depois da migração (entre a 005 e o deploy) fica com `conta_id` vazio, e
+ * o núcleo cairia no slug: se esse slug já foi a conta de OUTRO personal
+ * (que trocou de endereço levando a conta), herdaria o plano dele. Aqui a
+ * conta vazia é preenchida uma vez: o próprio slug se ninguém usa essa
+ * conta, senão uma aleatória.
+ */
+export async function contaDoPersonal(tenant: string): Promise<string> {
+  const row = await get<{ conta_id: string }>("SELECT conta_id FROM tenants WHERE tenant_id = ?", [tenant]).catch(() => null);
+  if (row && !row.conta_id) {
+    const outro = await get<{ tenant_id: string }>(
+      "SELECT tenant_id FROM tenants WHERE conta_id = ? AND tenant_id <> ?", [tenant, tenant],
+    ).catch(() => null);
+    await run(
+      "UPDATE tenants SET conta_id = ? WHERE tenant_id = ? AND conta_id = ''",
+      [outro ? crypto.randomUUID() : tenant, tenant],
+    ).catch(() => undefined);
+  }
+  return contaDoTenant(tenant);
+}
 
 const TABELA = "tenant_plano";
 
@@ -45,7 +72,7 @@ export function thelinkpaysLigado(): boolean {
 export async function planoThelinkpays(tenant: string): Promise<ThelinkpaysPlan | null> {
   if (!cliente) return null;
   try {
-    return await cliente.plan(tenant);
+    return await cliente.plan(await contaDoPersonal(tenant));
   } catch (err) {
     const e = err as { status?: number; code?: string; message?: string };
     console.error("thelinkpays: plano indisponível", e.status ?? 0, e.code ?? "", e.message ?? "");
@@ -74,7 +101,7 @@ async function linhaLocal(tenant: string): Promise<{ plano: string; origem: stri
  * `atualizar` ignora a resposta guardada (volta do pagamento).
  */
 export async function sincronizarPlano(tenant: string, atualizar = false): Promise<SincronizacaoPlano> {
-  if (atualizar) cliente?.refresh(tenant);
+  if (atualizar && cliente) cliente.refresh(await contaDoPersonal(tenant));
   const remoto = await planoThelinkpays(tenant);
   try {
     if (remoto?.plan === "paid") {
@@ -106,5 +133,5 @@ export async function sincronizarPlano(tenant: string, atualizar = false): Promi
 /** Link de uso único (30 min) para o tenant assinar o plano pago. */
 export async function linkDeUpgrade(tenant: string, returnUrl: string): Promise<string | null> {
   if (!cliente) return null;
-  return cliente.upgradeUrl(tenant, returnUrl);
+  return cliente.upgradeUrl(await contaDoPersonal(tenant), returnUrl);
 }

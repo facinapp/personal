@@ -21,7 +21,7 @@ function iguais(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function autorizado(c: { env?: Record<string, unknown>; req: { header: (n: string) => string | undefined } }): "ok" | "desligado" | "negado" {
+export function autorizado(c: { env?: Record<string, unknown>; req: { header: (n: string) => string | undefined } }): "ok" | "desligado" | "negado" {
   const segredo = typeof c.env?.FACIN_SUPORTE_TOKEN === "string" ? c.env.FACIN_SUPORTE_TOKEN : "";
   if (segredo.length < MIN_TOKEN) return "desligado";
   return iguais(c.req.header("x-facin-suporte") ?? "", segredo) ? "ok" : "negado";

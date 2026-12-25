@@ -38,6 +38,10 @@ export interface Settings {
   falta_sem_aviso_consome: boolean;
   /** Falta avisada consome crédito do pacote (padrão: não). */
   falta_avisada_consome: boolean;
+  /** Pix do próprio personal. Sem chave, a agenda não mostra Pix. */
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
 }
 
 export const DIAS_SEMANA = [
@@ -69,6 +73,9 @@ export function defaultSettings(): Settings {
     sinal_valor: 0,
     falta_sem_aviso_consome: true,
     falta_avisada_consome: false,
+    pix_chave: "",
+    pix_nome: "",
+    pix_cidade: "",
   };
 }
 
@@ -116,8 +123,10 @@ export async function getSettings(tenant: string): Promise<Settings> {
     antecedencia_minima_min: number; intervalo_min: number; horarios: string;
     lembrete_janelas: string; retorno_dias: number; sinal_tipo: string;
     sinal_valor: number; falta_sem_aviso_consome: number; falta_avisada_consome: number;
-  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, falta_sem_aviso_consome, falta_avisada_consome FROM configuracoes WHERE tenant_id = ?", [tenant])
-    .catch(() => null);
+    pix_chave: string; pix_nome: string; pix_cidade: string;
+  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, falta_sem_aviso_consome, falta_avisada_consome, pix_chave, pix_nome, pix_cidade FROM configuracoes WHERE tenant_id = ?", [tenant]);
+  // Sem .catch: se a migração 005 não foi aplicada (faltam as colunas pix_*),
+  // o erro aparece, em vez de todas as agendas voltarem aos padrões caladas.
   const base = defaultSettings();
   const fallbackNome = await tenantDisplayName(tenant);
   if (!row) {
@@ -139,6 +148,9 @@ export async function getSettings(tenant: string): Promise<Settings> {
     sinal_valor: Number.isFinite(row.sinal_valor) && row.sinal_valor >= 0 ? row.sinal_valor : 0,
     falta_sem_aviso_consome: Number(row.falta_sem_aviso_consome) !== 0,
     falta_avisada_consome: Number(row.falta_avisada_consome) === 1,
+    pix_chave: row.pix_chave ?? "",
+    pix_nome: row.pix_nome ?? "",
+    pix_cidade: row.pix_cidade ?? "",
   };
 }
 
@@ -152,8 +164,8 @@ function safeJson(text: string): unknown {
 
 export async function saveSettings(tenant: string, settings: Settings): Promise<void> {
   await run(
-    `INSERT INTO configuracoes (tenant_id, nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, falta_sem_aviso_consome, falta_avisada_consome, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `INSERT INTO configuracoes (tenant_id, nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, falta_sem_aviso_consome, falta_avisada_consome, pix_chave, pix_nome, pix_cidade, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(tenant_id) DO UPDATE SET
        nome = excluded.nome, whatsapp = excluded.whatsapp, endereco = excluded.endereco,
        antecedencia_minima_min = excluded.antecedencia_minima_min,
@@ -162,12 +174,13 @@ export async function saveSettings(tenant: string, settings: Settings): Promise<
        sinal_tipo = excluded.sinal_tipo, sinal_valor = excluded.sinal_valor,
        falta_sem_aviso_consome = excluded.falta_sem_aviso_consome,
        falta_avisada_consome = excluded.falta_avisada_consome,
+       pix_chave = excluded.pix_chave, pix_nome = excluded.pix_nome, pix_cidade = excluded.pix_cidade,
        updated_at = datetime('now')`,
     [tenant, settings.nome, settings.whatsapp, settings.endereco,
      settings.antecedencia_minima_min, settings.intervalo_min, JSON.stringify(settings.horarios),
      JSON.stringify(settings.lembrete_janelas), settings.retorno_dias, settings.sinal_tipo,
      settings.sinal_valor, settings.falta_sem_aviso_consome ? 1 : 0,
-     settings.falta_avisada_consome ? 1 : 0],
+     settings.falta_avisada_consome ? 1 : 0, settings.pix_chave, settings.pix_nome, settings.pix_cidade],
   );
 }
 
@@ -198,3 +211,38 @@ export async function isFolga(tenant: string, professorId: number, dateISO: stri
   const folgas = await folgasDoProfessor(tenant, professorId);
   return folgas.includes(weekdayOf(dateISO));
 }
+
+/**
+ * Nome do personal nas mensagens e telas: o das configurações, senão o do
+ * cadastro. FACIN_SHOP_NAME do Worker só vale para o tenant piloto
+ * (`default`): num personal cadastrado, o aluno veria o nome de outro.
+ */
+export function nomeDaLoja(
+  tenant: string, settings: Settings, env: Record<string, unknown> | undefined,
+): string {
+  const doWorker = tenant === "default" && typeof env?.FACIN_SHOP_NAME === "string" ? env.FACIN_SHOP_NAME.trim() : "";
+  return settings.nome || doWorker || (tenant === "default" ? "Personal Piloto" : "Seu personal");
+}
+
+/**
+ * Pix do personal: o das configurações. As variáveis FACIN_PIX_* do Worker
+ * só valem para o tenant piloto (`default`), nunca para um personal
+ * cadastrado: o aluno dele pagaria no Pix de outra pessoa.
+ */
+export function pixDaLoja(
+  settings: Settings, tenant: string, env: Record<string, unknown> | undefined, nomeLoja: string,
+): { chave: string; nome: string; cidade: string } | null {
+  if (settings.pix_chave) {
+    return { chave: settings.pix_chave, nome: settings.pix_nome || nomeLoja, cidade: settings.pix_cidade || "BRASIL" };
+  }
+  if (tenant === "default" && typeof env?.FACIN_PIX_CHAVE === "string" && env.FACIN_PIX_CHAVE) {
+    return {
+      chave: env.FACIN_PIX_CHAVE,
+      nome: (typeof env.FACIN_PIX_NOME === "string" && env.FACIN_PIX_NOME) || nomeLoja,
+      cidade: (typeof env.FACIN_PIX_CIDADE === "string" && env.FACIN_PIX_CIDADE) || "BRASIL",
+    };
+  }
+  return null;
+}
+
+export { chavePixValida } from "../core/pix.ts";

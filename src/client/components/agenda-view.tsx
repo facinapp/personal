@@ -65,6 +65,19 @@ export function AgendaView() {
     }
   }
 
+  async function usarPacote(id: number) {
+    setErro("");
+    setOk("");
+    try {
+      await api("POST", `/api/owner/agendamentos/${id}/usar-pacote`, {});
+      setOk("Crédito do pacote descontado.");
+      setDetalhe(null);
+      await carregar(data);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
   async function criar() {
     setErro("");
     setOk("");
@@ -145,6 +158,11 @@ export function AgendaView() {
                   Falta
                 </button>
               </>
+            )}
+            {(detalhe.status === "agendado" || detalhe.status === "confirmado") && detalhe.credito_origem !== "pacote" && (
+              <button type="button" class="btn-secondary btn-touch" onClick={() => usarPacote(detalhe.id)}>
+                Usar crédito do pacote
+              </button>
             )}
             {(detalhe.status === "agendado" || detalhe.status === "confirmado") && (
               <button type="button" class="btn-secondary btn-touch" onClick={() => mudarStatus(detalhe.id, "cancelado")}>
