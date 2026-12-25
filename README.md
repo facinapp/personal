@@ -1,5 +1,12 @@
 # Studio OS
 
+> **Aviso (24/12/2026):** o app que vai para produção é o Worker do facin
+> personal (`src/server/` Hono + D1 e `src/client/` Preact, veja `wrangler.toml`).
+> O Studio OS em Express descrito abaixo (`src/app.js`, `src/server.js`,
+> `views/`, `public/`, Dockerfile) era código morto e foi removido; as seções
+> sobre Docker, Stripe, e-mail e Mindbody ficam só como histórico.
+> A seção [Segurança](#segurança) no fim vale para o Worker.
+
 Self-hosted booking, class-pack and membership management for boutique studios —
 yoga, pilates, martial arts, climbing, dance, small gyms. The Mindbody escape hatch.
 
@@ -330,3 +337,26 @@ confere o plano e libera o pago.
   Studio do thelinkpays, em Apps, e aparece uma vez só.
 - Sem a chave, o app segue como antes (ativação manual pelo suporte).
 - Publicação: cada merge no branch principal publica pelo Workers Builds.
+
+## Segurança
+
+O que o Worker garante, para que um personal que se cadastra nunca alcance os dados de outro:
+
+- **Painel só com token do próprio personal.** Toda rota do dono exige o token assinado com o segredo do tenant (`owner_auth.jwt_secret`), com o tenant no token. Não existe modo piloto aberto, Cloudflare Access nem PIN/segredo global (`FACIN_OWNER_PIN`, `FACIN_JWT_SECRET`, `CF_ACCESS_*` foram removidos).
+- **PIN.** `/api/owner/setup` sem login só cria o primeiro PIN do piloto (`default`) numa instalação nova; outro tenant recebe 404. Um personal cadastrado cria o PIN já logado na conta. Nenhum PIN existente é sobrescrito.
+- **Login com Google** confere o ID token no Google (`aud`, `iss`, `exp`, e-mail verificado). Sem `GOOGLE_CLIENT_ID`, a rota responde 503.
+- **Limite de tentativas** (`core/limite.ts`): PIN e senha bloqueiam depois de 5 erros por tenant/e-mail ou 20 por IP em 15 minutos; cadastro (e-mail ou Google), no máximo 5 por IP por hora. PIN e senha usam PBKDF2 (o hash antigo é refeito no próximo login certo).
+- **Plano pago** só vem do thelinkpays ou do suporte (`/api/suporte/plano` com `FACIN_SUPORTE_TOKEN`); o dono não marca o pago pelo painel.
+- **Isolamento**: todo id que chega no pedido é conferido no tenant do pedido, e todo JOIN entre tabelas do tenant compara o `tenant_id`.
+- **Dados de saúde do aluno** (observações, objetivo, avaliação física) nunca saem por rota pública. "Meus agendamentos" pelo telefone devolve só código, data, hora, treino, personal e status; cancelar e remarcar pedem o código e o telefone. O agendamento público não reescreve a ficha de um aluno que já existe.
+- **Pix por personal**: cada personal cadastra a própria chave em Configurações. `FACIN_PIX_*` e `FACIN_SHOP_NAME` do Worker só valem para o piloto `default`.
+- **Código do agendamento** (`AGD-N`) vem de um contador único e atômico, sem repetir.
+- **Troca de endereço** uma vez só, antes do plano pago, levando todas as tabelas do tenant.
+
+Bancos que já existem precisam da migração `src/server/migrations/005-seguranca.sql` antes do deploy:
+
+```sh
+npx wrangler d1 execute db-personal --remote --file src/server/migrations/005-seguranca.sql
+```
+
+O núcleo comum (`src/server/core/`) é igual nos apps facin; não edite aqui (veja `src/server/core/README.md`).
