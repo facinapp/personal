@@ -85,7 +85,7 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   }, { ...auth(token), "x-facin-tenant": tenant });
   assert.equal(slug.res.status, 200);
   assert.equal(slug.body.tenant, "lucas-flor");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-1111&tenant=lucas-flor");
+  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-1111&codigo=AGD-1&tenant=lucas-flor");
   assert.equal(meus.body.agendamentos.length, 1);
   assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
   const stale = await req("/api/auth/slug", {
@@ -132,8 +132,15 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
     }),
   });
   assert.equal(comPacote.res.status, 201);
-  assert.equal(comPacote.body.credito_origem, "pacote");
-  assert.equal(comPacote.body.total, 0);
+  // A agenda pública não gasta o pacote sozinha: o personal desconta no painel.
+  assert.equal(comPacote.body.credito_origem, "avulso");
+  assert.equal((await req(`/api/owner/alunos/${alunoId}/pacotes`)).body.pacotes[0].creditos_restantes, 8);
+  const usar = await req(`/api/owner/agendamentos/${comPacote.body.booking.id}/usar-pacote`, { method: "POST", body: "{}" });
+  assert.equal(usar.res.status, 200, JSON.stringify(usar.body));
+  assert.equal(usar.body.booking.credito_origem, "pacote");
+  assert.equal(usar.body.booking.total, 0);
+  const deNovo = await req(`/api/owner/agendamentos/${comPacote.body.booking.id}/usar-pacote`, { method: "POST", body: "{}" });
+  assert.equal(deNovo.res.status, 400);
   const pacotes = await req(`/api/owner/alunos/${alunoId}/pacotes`);
   assert.equal(pacotes.body.pacotes[0].creditos_restantes, 7);
   const cancel = await req(`/api/owner/agendamentos/${comPacote.body.booking.id}/status`, {
@@ -166,7 +173,8 @@ test("fase3: falta sem aviso consome crédito; falta avisada devolve", async () 
       data: date, hora: "09:30", termo_aceito: true,
     }),
   });
-  assert.equal(t1.body.credito_origem, "pacote");
+  assert.equal(t1.body.credito_origem, "avulso");
+  await req(`/api/owner/agendamentos/${t1.body.booking.id}/usar-pacote`, { method: "POST", body: "{}" });
   await req(`/api/owner/agendamentos/${t1.body.booking.id}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
   await req(`/api/owner/agendamentos/${t1.body.booking.id}/status`, { method: "PATCH", body: JSON.stringify({ status: "falta" }) });
   const afterFalta = await req(`/api/owner/alunos/${alunoId}/pacotes`);
@@ -179,6 +187,7 @@ test("fase3: falta sem aviso consome crédito; falta avisada devolve", async () 
       data: date, hora: "11:00", termo_aceito: true,
     }),
   });
+  await req(`/api/owner/agendamentos/${t2.body.booking.id}/usar-pacote`, { method: "POST", body: "{}" });
   await req(`/api/owner/agendamentos/${t2.body.booking.id}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
   await req(`/api/owner/agendamentos/${t2.body.booking.id}/status`, { method: "PATCH", body: JSON.stringify({ status: "falta_avisada" }) });
   const afterAvisada = await req(`/api/owner/alunos/${alunoId}/pacotes`);

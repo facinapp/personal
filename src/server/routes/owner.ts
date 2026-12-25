@@ -10,12 +10,9 @@ import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
-import {
-  LIMITE_CONTA, LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa,
-  limparTentativas, mensagemBloqueio,
-} from "../core/limite.ts";
+import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
-import { createBooking, cancelBooking, devolverCreditoPacote } from "../lib/create-booking.ts";
+import { createBooking, cancelBooking, devolverCreditoPacote, usarCreditoPacote } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
   canTransition, calcularComissao, frequenciaDoMes,
@@ -67,16 +64,14 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const chaves = [`pin:${tenant}`, `ip:${ipDoPedido(c)}`];
-  const espera = await segundosBloqueado(chaves);
+  const chaveConta = `pin:${tenant}`;
+  // Conta ANTES de conferir, numa instrução só (core/limite.ts `tentar`):
+  // PINs em paralelo não passam do limite, e cada bloqueio seguido dobra.
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) {
-    await registrarTentativa(chaves[0], LIMITE_CONTA);
-    await registrarTentativa(chaves[1], LIMITE_IP);
-    return c.json({ error: result.error }, 401);
-  }
-  await limparTentativas(chaves[0]);
+  if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chaveConta);
   return c.json({ ok: true, token: result.token, tenant });
 });
 
@@ -288,6 +283,17 @@ ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
   return c.json({ ok: true });
 });
 
+// A agenda pública nunca gasta crédito de pacote (quem sabe o telefone de
+// um aluno não usa o pacote dele). O personal desconta aqui.
+ownerRoutes.post("/api/owner/agendamentos/:id/usar-pacote", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const id = Number(c.req.param("id"));
+  const result = await usarCreditoPacote(tenant, id);
+  if (!result.ok) return c.json({ error: result.error }, 400);
+  return c.json({ ok: true, booking: await getBooking(tenant, id) });
+});
+
 /* ---------- Cadastros ---------- */
 
 type AntesDeCriar = (tenant: string) => Promise<{ error: string; codigo: string } | null>;
@@ -340,6 +346,11 @@ function crud(
   r.delete("/:id", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
     const tenant = tenantId(c);
+    if (table === "alunos") {
+      // Excluir o aluno apaga a ficha, as avaliações e os pacotes (cascata);
+      // as observações dele nos agendamentos (lesões, saúde) também saem.
+      await run("UPDATE agendamentos SET observacoes = '' WHERE aluno_id = ? AND tenant_id = ?", [Number(c.req.param("id")), tenant]);
+    }
     await run(`DELETE FROM ${table} WHERE id = ? AND tenant_id = ?`, [Number(c.req.param("id")), tenant]);
     return c.json({ ok: true });
   });

@@ -42,7 +42,7 @@ function setup(envExtra: Record<string, unknown> = {}) {
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
-  return { db, req };
+  return { db, sqlite, req };
 }
 
 type Req = ReturnType<typeof setup>["req"];
@@ -211,8 +211,8 @@ test("plano: fim da carência bloqueia só agendamento de aluno novo; caixa, age
   const novoPainel = await agendar(req, 9, "16:00", undefined, "painel");
   assert.equal(novoPainel.res.status, 403);
   assert.match(novoPainel.body.error, /limite de 5 alunos ativos/);
-  const semCadastro = await req("/api/public/meus-agendamentos?telefone=" + encodeURIComponent(telefone(9)));
-  assert.equal(semCadastro.body.agendamentos.length, 0, "aluno barrado não é criado");
+  const semCadastro = await req("/api/owner/alunos");
+  assert.ok(!JSON.stringify(semCadastro.body).includes(telefone(9).replace(/\D/g, "")), "aluno barrado não é criado");
 
   // Aluno ativo no mês agenda de novo.
   const ativo = await agendar(req, 1, "17:00");
@@ -249,7 +249,11 @@ test("plano: aluno com pacote ativo não é barrado depois da carência", async 
   await expirarCarencia();
   const ag = await agendar(req, 20, "19:00");
   assert.equal(ag.res.status, 201, JSON.stringify(ag.body));
-  assert.equal(ag.body.credito_origem, "pacote");
+  // O público não gasta o pacote; o personal desconta no painel.
+  assert.equal(ag.body.credito_origem, "avulso");
+  const usar = await req(`/api/owner/agendamentos/${ag.body.booking.id}/usar-pacote`, { method: "POST", body: "{}" });
+  assert.equal(usar.res.status, 200, JSON.stringify(usar.body));
+  assert.equal(usar.body.booking.credito_origem, "pacote");
 });
 
 /* ---------- Plano pago ---------- */
@@ -408,7 +412,7 @@ test("plano: tenant A não vê nem afeta o uso do tenant B", async () => {
 /* ---------- Marca ---------- */
 
 test("plano: linha de marca aparece no grátis e some no pago", async () => {
-  const { req } = setup();
+  const { req, sqlite } = setup();
   const loja = await req("/api/public/loja");
   assert.equal(loja.body.marca_facin, true);
   const ag = await agendar(req, 1, "08:00");
@@ -421,6 +425,9 @@ test("plano: linha de marca aparece no grátis e some no pago", async () => {
   assert.equal((await req("/api/public/loja")).body.marca_facin, false);
   const ag2 = await agendar(req, 2, "10:00");
   assert.equal(ag2.body.marca_facin, false);
+  // Personal que não existe: 404, nada de plano. Existindo, segue grátis.
+  assert.equal((await req("/api/public/loja?tenant=outro-personal")).res.status, 404);
+  sqlite.prepare("INSERT INTO tenants (tenant_id, nome) VALUES ('outro-personal', 'Outro')").run();
   assert.equal((await req("/api/public/loja?tenant=outro-personal")).body.marca_facin, true);
 });
 

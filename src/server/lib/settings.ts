@@ -124,8 +124,9 @@ export async function getSettings(tenant: string): Promise<Settings> {
     lembrete_janelas: string; retorno_dias: number; sinal_tipo: string;
     sinal_valor: number; falta_sem_aviso_consome: number; falta_avisada_consome: number;
     pix_chave: string; pix_nome: string; pix_cidade: string;
-  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, falta_sem_aviso_consome, falta_avisada_consome, pix_chave, pix_nome, pix_cidade FROM configuracoes WHERE tenant_id = ?", [tenant])
-    .catch(() => null);
+  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, falta_sem_aviso_consome, falta_avisada_consome, pix_chave, pix_nome, pix_cidade FROM configuracoes WHERE tenant_id = ?", [tenant]);
+  // Sem .catch: se a migração 005 não foi aplicada (faltam as colunas pix_*),
+  // o erro aparece, em vez de todas as agendas voltarem aos padrões caladas.
   const base = defaultSettings();
   const fallbackNome = await tenantDisplayName(tenant);
   if (!row) {

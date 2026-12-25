@@ -11,8 +11,11 @@
  * vale para o tenant piloto.
  *
  * Pelo agendamento público (só com o telefone), a ficha de um aluno que já
- * existe não é sobrescrita: nome, objetivo e observações só mudam pelo
- * painel. Quem souber o telefone de alguém não reescreve a ficha dele.
+ * existe não é tocada: nome, objetivo e observações só mudam pelo painel, e
+ * o texto do público fica só no agendamento. E o agendamento público nunca
+ * gasta crédito de pacote sozinho: quem souber o telefone de alguém não
+ * usa o pacote dele. O personal desconta o crédito no painel
+ * (`usarCreditoPacote`).
  */
 import { get, query, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
@@ -185,15 +188,8 @@ export async function createBooking(
     if (input.observacoes) {
       await run("UPDATE alunos SET observacoes = ? WHERE id = ? AND tenant_id = ?", [(input.observacoes ?? "").trim(), aluno.id, tenant]);
     }
-  } else {
-    // Público: só completa o que a ficha ainda não tem.
-    if (input.objetivo) {
-      await run("UPDATE alunos SET objetivo = ? WHERE id = ? AND tenant_id = ? AND COALESCE(objetivo, '') = ''", [(input.objetivo ?? "").trim(), aluno.id, tenant]);
-    }
-    if (input.observacoes) {
-      await run("UPDATE alunos SET observacoes = ? WHERE id = ? AND tenant_id = ? AND COALESCE(observacoes, '') = ''", [(input.observacoes ?? "").trim(), aluno.id, tenant]);
-    }
   }
+  // Público com aluno que já existe: a ficha não muda (nem campo vazio).
 
   const conflito = await horarioOcupado(tenant, professor.id, input.data, input.hora, fimHora, { alunoId: aluno.id });
   if (conflito === "profissional") {
@@ -207,7 +203,8 @@ export async function createBooking(
   let creditoOrigem = "avulso";
   let total = aula.price;
   let pacoteUsado: { id: number; creditos_restantes: number } | null = null;
-  pacoteUsado = await pacoteComCredito(tenant, aluno.id, hojeISO);
+  // Só o painel gasta crédito na criação; o público, nunca (ver o topo).
+  if (input.origem === "painel") pacoteUsado = await pacoteComCredito(tenant, aluno.id, hojeISO);
   if (pacoteUsado) {
     creditoOrigem = "pacote";
     total = 0;
@@ -249,6 +246,42 @@ export async function createBooking(
     sinalPix,
     pixPayload,
   };
+}
+
+/**
+ * O personal desconta um crédito de pacote num agendamento avulso (feito
+ * pela agenda pública). Só em agendamento ainda aberto, e só com crédito
+ * válido. O total vai a zero e o sinal pendente deixa de ser cobrado.
+ */
+export async function usarCreditoPacote(
+  tenant: string, bookingId: number, now: Date = new Date(),
+): Promise<{ ok: boolean; error?: string }> {
+  const booking = await get<{ id: number; status: string; credito_origem: string; aluno_id: number }>(
+    "SELECT id, status, credito_origem, aluno_id FROM agendamentos WHERE id = ? AND tenant_id = ?",
+    [bookingId, tenant],
+  );
+  if (!booking) return { ok: false, error: "Agendamento não encontrado." };
+  if (booking.status !== "agendado" && booking.status !== "confirmado") {
+    return { ok: false, error: "Só dá para usar o pacote em treino ainda não realizado." };
+  }
+  if (booking.credito_origem === "pacote") return { ok: false, error: "Este treino já usa o pacote." };
+  const pacote = await pacoteComCredito(tenant, booking.aluno_id, now.toISOString().slice(0, 10));
+  if (!pacote) return { ok: false, error: "O aluno não tem crédito de pacote válido." };
+  const gasto = await run(
+    "UPDATE pacotes_alunos SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
+    [pacote.id, tenant],
+  );
+  if (!gasto.changes) return { ok: false, error: "O aluno não tem crédito de pacote válido." };
+  await run(
+    `UPDATE agendamentos SET credito_origem = 'pacote', pacote_aluno_id = ?, total = 0,
+       sinal_valor = CASE WHEN sinal_status = 'confirmado' THEN sinal_valor ELSE 0 END,
+       sinal_status = CASE WHEN sinal_status = 'confirmado' THEN sinal_status ELSE 'isento' END,
+       sinal_pix = CASE WHEN sinal_status = 'confirmado' THEN sinal_pix ELSE '' END,
+       updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND credito_origem <> 'pacote'`,
+    [pacote.id, bookingId, tenant],
+  );
+  return { ok: true };
 }
 
 /** Cancela um agendamento e devolve o crédito do pacote. */

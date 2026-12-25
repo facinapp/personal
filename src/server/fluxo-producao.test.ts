@@ -100,7 +100,7 @@ test("fluxo: confirmação pública permite ver e cancelar o treino", async () =
   assert.equal(booked.res.status, 201);
   const identifier = booked.body.identifier as string;
 
-  const meus = await req(`/api/public/meus-agendamentos?telefone=(81) 97777-2222&tenant=${tenant}`);
+  const meus = await req(`/api/public/meus-agendamentos?telefone=(81) 97777-2222&codigo=${identifier}&tenant=${tenant}`);
   assert.equal(meus.body.agendamentos.length, 1);
   assert.equal(meus.body.agendamentos[0].identifier, identifier);
 
@@ -110,7 +110,7 @@ test("fluxo: confirmação pública permite ver e cancelar o treino", async () =
   });
   assert.equal(cancel.res.status, 200, JSON.stringify(cancel.body));
 
-  const depois = await req(`/api/public/meus-agendamentos?telefone=(81) 97777-2222&tenant=${tenant}`);
+  const depois = await req(`/api/public/meus-agendamentos?telefone=(81) 97777-2222&codigo=${identifier}&tenant=${tenant}`);
   assert.equal(depois.body.agendamentos[0].status, "cancelado");
 });
 
