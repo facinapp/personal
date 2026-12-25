@@ -37,9 +37,9 @@ export function App() {
       setChecando(false);
       return;
     }
+    // Sem token não há painel: não existe mais modo piloto aberto.
     try {
-      const s = await api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status");
-      if (!s.hasPin && !s.accessConfigured) setLogado(true);
+      await api<{ hasPin: boolean }>("GET", "/api/owner/status");
     } catch (e) {
       setErroSessao((e as Error).message || "Não foi possível verificar a sessão.");
     } finally {

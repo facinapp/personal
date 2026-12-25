@@ -44,7 +44,7 @@ export async function listarRetorno(tenant: string, retornoDias: number, hojeISO
     `SELECT a.aluno_id, al.name as aluno_name, al.phone as aluno_phone,
             MAX(a.scheduled_date) as ultima_visita
      FROM agendamentos a
-     JOIN alunos al ON al.id = a.aluno_id
+     JOIN alunos al ON al.id = a.aluno_id AND al.tenant_id = a.tenant_id
      WHERE a.tenant_id = ? AND a.status = 'concluido'
        AND COALESCE(al.nao_receber_whatsapp, 0) = 0
      GROUP BY a.aluno_id`,
@@ -87,8 +87,8 @@ export async function listarPacoteAcabando(tenant: string, hojeISO: string): Pro
     `SELECT pa.aluno_id, al.name as aluno_name, al.phone as aluno_phone,
             p.nome as pacote_nome, pa.creditos_restantes, pa.valido_ate
      FROM pacotes_alunos pa
-     JOIN alunos al ON al.id = pa.aluno_id
-     JOIN pacotes p ON p.id = pa.pacote_id
+     JOIN alunos al ON al.id = pa.aluno_id AND al.tenant_id = pa.tenant_id
+     JOIN pacotes p ON p.id = pa.pacote_id AND p.tenant_id = pa.tenant_id
      WHERE pa.tenant_id = ? AND pa.creditos_restantes <= 2 AND pa.creditos_restantes >= 0
        AND pa.valido_ate >= ? AND COALESCE(al.nao_receber_whatsapp, 0) = 0
      ORDER BY pa.creditos_restantes ASC, pa.valido_ate ASC`,

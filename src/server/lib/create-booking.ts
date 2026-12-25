@@ -6,13 +6,18 @@
  * existe). Treino um a um: rejeita horário que invade outro treino do
  * profissional ou do mesmo aluno. Resolve o pagamento: crédito de
  * pacote válido -> avulso (preço do treino). Sinal via Pix conforme as
- * configurações (sem FACIN_PIX_CHAVE, o agendamento segue com
- * sinal_status=isento).
+ * configurações, na chave Pix do próprio personal (sem chave, o
+ * agendamento segue com sinal_status=isento). FACIN_PIX_* do Worker só
+ * vale para o tenant piloto.
+ *
+ * Pelo agendamento público (só com o telefone), a ficha de um aluno que já
+ * existe não é sobrescrita: nome, objetivo e observações só mudam pelo
+ * painel. Quem souber o telefone de alguém não reescreve a ficha dele.
  */
 import { get, query, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
 import { nextBookingIdentifier } from "./identifiers.ts";
-import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
+import { getSettings, horarioDoDia, isFolga, pixDaLoja, nomeDaLoja, type Settings } from "./settings.ts";
 import { horarioOcupado } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
@@ -170,7 +175,7 @@ export async function createBooking(
       [tenant, nome, (input.email ?? "").trim(), telefone, (input.objetivo ?? "").trim(), (input.observacoes ?? "").trim()],
     );
     aluno = { id: Number(res.lastInsertRowid), name: nome };
-  } else {
+  } else if (input.origem === "painel") {
     if (aluno.name !== nome) {
       await run("UPDATE alunos SET name = ? WHERE id = ? AND tenant_id = ?", [nome, aluno.id, tenant]);
     }
@@ -179,6 +184,14 @@ export async function createBooking(
     }
     if (input.observacoes) {
       await run("UPDATE alunos SET observacoes = ? WHERE id = ? AND tenant_id = ?", [(input.observacoes ?? "").trim(), aluno.id, tenant]);
+    }
+  } else {
+    // Público: só completa o que a ficha ainda não tem.
+    if (input.objetivo) {
+      await run("UPDATE alunos SET objetivo = ? WHERE id = ? AND tenant_id = ? AND COALESCE(objetivo, '') = ''", [(input.objetivo ?? "").trim(), aluno.id, tenant]);
+    }
+    if (input.observacoes) {
+      await run("UPDATE alunos SET observacoes = ? WHERE id = ? AND tenant_id = ? AND COALESCE(observacoes, '') = ''", [(input.observacoes ?? "").trim(), aluno.id, tenant]);
     }
   }
 
@@ -201,13 +214,11 @@ export async function createBooking(
   }
 
   const sinalValor = total > 0 ? calcularSinal(settings.sinal_tipo, settings.sinal_valor, total) : 0;
-  const pixChave = typeof env.FACIN_PIX_CHAVE === "string" ? env.FACIN_PIX_CHAVE : "";
-  const pixNome = typeof env.FACIN_PIX_NOME === "string" ? env.FACIN_PIX_NOME : "";
-  const pixCidade = typeof env.FACIN_PIX_CIDADE === "string" ? env.FACIN_PIX_CIDADE : "";
+  const pix = sinalValor > 0 ? pixDaLoja(settings, tenant, env, nomeDaLoja(tenant, settings, env)) : null;
   let sinalPix = "";
   let pixPayload = "";
-  if (sinalValor > 0 && pixChave && pixNome && pixCidade) {
-    pixPayload = buildPixPayload({ chave: pixChave, nome: pixNome, cidade: pixCidade, valor: sinalValor });
+  if (pix) {
+    pixPayload = buildPixPayload({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: sinalValor });
     sinalPix = pixPayload;
   }
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
@@ -223,7 +234,7 @@ export async function createBooking(
   const bookingId = Number(res.lastInsertRowid);
   if (pacoteUsado) {
     await run(
-      "UPDATE pacotes_alunos SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ?",
+      "UPDATE pacotes_alunos SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
       [pacoteUsado.id, tenant],
     );
   }

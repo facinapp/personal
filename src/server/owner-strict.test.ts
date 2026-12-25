@@ -1,7 +1,7 @@
 /**
- * Onda 2 — requireOwnerStrict aceita token do produto/PIN mesmo com
- * Cloudflare Access configurado. Access é portão de página; o login do
- * produto sustenta o painel sozinho.
+ * requireOwnerStrict aceita só o token do produto (conta ou PIN) assinado
+ * com o segredo do próprio tenant. O Cloudflare Access saiu: as variáveis
+ * CF_ACCESS_* no ambiente não abrem nem fecham nada.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -92,7 +92,7 @@ test("owner-strict: sem token → 401; token de outro tenant → 401", async () 
   assert.equal(bad.res.status, 401);
 });
 
-test("owner-strict: token de sessão por PIN → 200 com Access configurado", async () => {
+test("owner-strict: token de sessão por PIN → 200 (CF_ACCESS_* no ambiente não muda nada)", async () => {
   const { req } = setup(ACCESS_ENV);
   const setupPin = await req("/api/owner/setup", {
     method: "POST",
@@ -109,7 +109,7 @@ test("owner-strict: token de sessão por PIN → 200 com Access configurado", as
   assert.equal(aulas.res.status, 200, JSON.stringify(aulas.body));
   const me = await req("/api/owner/me", undefined, auth(token));
   assert.equal(me.res.status, 200);
-  assert.equal(me.body.iss, "pin");
+  assert.equal(me.body.iss, "facin");
 });
 
 test("owner-strict: settings devolve tenants.nome quando configuracoes.nome está vazio", async () => {
@@ -146,7 +146,7 @@ test("owner-strict: settings devolve tenants.nome quando configuracoes.nome est�
   assert.equal(again.body.nome, "Personal Nome Salvo");
 });
 
-test("owner-strict: com Access configurado, sem credencial continua 401; públicas seguem 200", async () => {
+test("owner-strict: sem credencial continua 401; públicas seguem 200", async () => {
   const { req } = setup(ACCESS_ENV);
   assert.equal((await req("/api/owner/resumo")).res.status, 401);
   assert.equal((await req("/api/owner/caixa")).res.status, 401);

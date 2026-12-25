@@ -4,15 +4,20 @@
  * Tudo aqui é público por natureza: treinos, profissionais, horários,
  * pacotes e o agendamento em si. O tenant vem de `?tenant=` (vitrine) ou
  * do host. Nada aqui toca dado do dono.
+ *
+ * Quem consulta pelo telefone vê só o necessário para remarcar ou cancelar:
+ * código, data, hora, treino, nome do personal e status. Nunca observações,
+ * objetivo, avaliação física, valores, Pix, nome ou telefone do aluno.
+ * Cancelar e remarcar exigem o código do agendamento E o telefone.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { getSettings, horarioDoDia, isFolga } from "../lib/settings.ts";
+import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
-import { getBookingByIdentifier, horarioOcupado, listBookingsForAluno } from "../lib/bookings.ts";
+import { getBookingByIdentifier, horarioOcupado, listBookingsForAluno, type BookingRow } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
-import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
+import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 import { getPlano } from "../lib/plano.ts";
 
@@ -22,6 +27,33 @@ export const publicRoutes = new Hono();
 async function mostrarMarca(tenant: string): Promise<boolean> {
   const plano = await getPlano(tenant).catch(() => null);
   return plano?.plano !== "pago";
+}
+
+/** O que uma rota pública pode mostrar de um agendamento. */
+function agendamentoPublico(r: BookingRow | null) {
+  if (!r) return null;
+  return {
+    identifier: r.identifier,
+    scheduled_date: r.scheduled_date,
+    start_time: r.start_time,
+    end_time: r.end_time,
+    status: r.status,
+    aula_name: r.aula_name ?? "",
+    professor_name: r.professor_name ?? "",
+  };
+}
+
+/** Resposta da criação: o agendamento recém-feito, com o que se paga. Sem dado da ficha do aluno. */
+function agendamentoCriado(r: BookingRow | null) {
+  if (!r) return null;
+  return {
+    ...agendamentoPublico(r)!,
+    id: r.id,
+    total: r.total,
+    credito_origem: r.credito_origem,
+    sinal_valor: r.sinal_valor,
+    sinal_status: r.sinal_status,
+  };
 }
 
 function todayISO(): string {
@@ -35,7 +67,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
   const row = await get<{ nome: string; whatsapp: string }>(
     "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?", [tenant],
   ).catch(() => null);
-  const shopName = settings.nome || row?.nome || (c.env?.FACIN_SHOP_NAME as string) || "Personal Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   return c.json({
     tenant,
     nome: shopName,
@@ -44,7 +76,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
     endereco: settings.endereco,
     horarios: settings.horarios,
     pix: {
-      configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
+      configurado: pixDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined, shopName) !== null,
     },
   });
 });
@@ -208,7 +240,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   );
   if (!result.ok) return c.json({ error: result.error, codigo: result.codigo }, result.codigo ? 403 : 400);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Personal Piloto";
+  const shopName = nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
   if (apt) await gerarFilaParaAgendamento(tenant, shopName, apt, settings.lembrete_janelas);
   const booking = await getBookingByIdentifier(tenant, result.identifier!);
@@ -221,7 +253,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     sinal_valor: result.sinalValor,
     sinal_pix: result.sinalPix ?? "",
     pix_payload: result.pixPayload ?? "",
-    booking,
+    booking: agendamentoCriado(booking),
   }, 201);
 });
 
@@ -235,7 +267,7 @@ publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
   );
   if (!aluno) return c.json({ agendamentos: [] });
   const rows = await listBookingsForAluno(tenant, aluno.id);
-  return c.json({ agendamentos: rows });
+  return c.json({ agendamentos: rows.map(agendamentoPublico) });
 });
 
 publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
@@ -274,6 +306,12 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
     return c.json({ error: "Este agendamento não pode ser remarcado." }, 400);
   }
   const professorId = Number(body?.professor_id ?? booking.professor_id);
+  // O personal do corpo tem de ser deste tenant.
+  const professor = await get<{ id: number }>(
+    "SELECT id FROM professores WHERE id = ? AND tenant_id = ?", [professorId, tenant],
+  );
+  if (!professor) return c.json({ error: "Personal não encontrado." }, 400);
+  if (!isValidTimeBR(String(body?.hora ?? ""))) return c.json({ error: "Hora inválida." }, 400);
   const aula = await get<{ duration: number }>(
     "SELECT duration FROM aulas WHERE id = ? AND tenant_id = ?", [booking.aula_id, tenant],
   );
@@ -299,9 +337,9 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   );
   await limparFilaPendente(tenant, booking.id);
   const apt = await carregarAgendamentoFila(tenant, booking.id);
-  if (apt) await gerarFilaParaAgendamento(tenant, (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Personal Piloto", apt, settings.lembrete_janelas);
+  if (apt) await gerarFilaParaAgendamento(tenant, nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined), apt, settings.lembrete_janelas);
   const updated = await getBookingByIdentifier(tenant, identifier);
-  return c.json({ ok: true, booking: updated });
+  return c.json({ ok: true, booking: agendamentoPublico(updated) });
 });
 
 publicRoutes.get("/api/public/auth-config", async (c) => {
@@ -309,10 +347,10 @@ publicRoutes.get("/api/public/auth-config", async (c) => {
   const settings = await getSettings(tenant);
   return c.json({
     tenant,
-    google: true,
+    google: typeof (c.env as Record<string, unknown> | undefined)?.GOOGLE_CLIENT_ID === "string" && Boolean((c.env as Record<string, unknown>).GOOGLE_CLIENT_ID),
     emailSenha: true,
     pin: true,
-    shopName: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Personal Piloto",
+    shopName: nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined),
   });
 });
 
